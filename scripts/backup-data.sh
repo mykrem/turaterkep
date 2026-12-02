@@ -14,7 +14,7 @@ fi
 mkdir -p "$BACKUP_DIR"
 ARCHIVE="$BACKUP_DIR/turaterkep-data-$TIMESTAMP.tar.gz"
 
-tar -C "$ROOT_DIR" -czf "$ARCHIVE" "${DATA_DIR#"$ROOT_DIR"/}"
+tar -C "$DATA_DIR" -czf "$ARCHIVE" .
 sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
 echo "Backup created: $ARCHIVE"
 echo "Checksum: $ARCHIVE.sha256"
