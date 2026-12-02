@@ -450,6 +450,7 @@ def test_route_index_endpoint_waits_for_exclusive_package_publication_lock(tmp_p
     import os
     import threading
     import time
+    from contextlib import contextmanager
 
     package_dir = tmp_path / "packages"
     package_dir.mkdir()
@@ -464,8 +465,18 @@ def test_route_index_endpoint_waits_for_exclusive_package_publication_lock(tmp_p
 
     lock_fd = os.open(lock_path, os.O_RDONLY)
     fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    attempting = threading.Event()
     finished = threading.Event()
     result = {}
+    original_lock = main._package_read_lock
+
+    @contextmanager
+    def observed_lock():
+        attempting.set()
+        with original_lock():
+            yield
+
+    monkeypatch.setattr(main, "_package_read_lock", observed_lock)
 
     def request_index():
         result["response"] = TestClient(app).get("/api/offline/countries/hu/route-index")
@@ -474,6 +485,7 @@ def test_route_index_endpoint_waits_for_exclusive_package_publication_lock(tmp_p
     worker = threading.Thread(target=request_index)
     worker.start()
     try:
+        assert attempting.wait(timeout=3), "The API request did not reach the package read lock"
         time.sleep(0.15)
         assert not finished.is_set(), "The API reader must wait while a publisher holds the exclusive lock"
     finally:
