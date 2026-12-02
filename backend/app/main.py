@@ -140,8 +140,11 @@ async def official_routes() -> dict[str, Any]:
 @app.get("/api/offline/countries")
 async def offline_countries() -> dict[str, Any]:
     """List only packages actually present; no placeholder country is advertised as downloadable."""
-    PACKAGE_DIR.mkdir(parents=True, exist_ok=True)
     manifest: list[dict[str, Any]] = []
+    # The API is a read-only consumer of the host-managed package directory.
+    # Do not mutate the bind mount when no offline packages have been deployed.
+    if not PACKAGE_DIR.is_dir():
+        return {"packages": manifest, "count": 0}
     for file in sorted(PACKAGE_DIR.glob("*.pmtiles")):
         code = file.stem.lower()
         if not (len(code) == 2 and code.isalpha()):
