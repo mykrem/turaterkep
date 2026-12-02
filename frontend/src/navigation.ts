@@ -1,5 +1,6 @@
 export type RouteMatch = {
   distanceFromRoute: number;
+  lineIndex: number;
   progressMeters: number;
   remainingMeters: number;
   totalMeters: number;
@@ -20,6 +21,62 @@ function distance(a: Coordinate, b: Coordinate): number {
   return 2 * EARTH_RADIUS * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
+
+/**
+ * Joins OSM way geometries when their endpoints coincide. Disconnected
+ * components remain separate; ambiguous junctions are deliberately not
+ * guessed, because a wrong join would create false navigation progress.
+ */
+export function connectRouteSegments(
+  geometry: GeoJSON.Geometry,
+  maxGapMeters = 20,
+): GeoJSON.MultiLineString {
+  const input: Coordinate[][] = geometry.type === 'LineString'
+    ? [geometry.coordinates as Coordinate[]]
+    : geometry.type === 'MultiLineString'
+      ? geometry.coordinates as Coordinate[][]
+      : [];
+  const remaining = input
+    .filter(line => line.length >= 2)
+    .map(line => line.map(point => [point[0], point[1]] as Coordinate));
+  const chains: Coordinate[][] = [];
+
+  while (remaining.length > 0) {
+    const chain = remaining.shift()!;
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const candidates: { index: number; side: 'head' | 'tail'; reverse: boolean; gap: number }[] = [];
+      for (let index = 0; index < remaining.length; index += 1) {
+        const candidate = remaining[index];
+        const distances = [
+          { side: 'tail' as const, reverse: false, gap: distance(chain[chain.length - 1], candidate[0]) },
+          { side: 'tail' as const, reverse: true, gap: distance(chain[chain.length - 1], candidate[candidate.length - 1]) },
+          { side: 'head' as const, reverse: false, gap: distance(chain[0], candidate[candidate.length - 1]) },
+          { side: 'head' as const, reverse: true, gap: distance(chain[0], candidate[0]) },
+        ];
+        for (const option of distances) {
+          if (option.gap <= maxGapMeters) candidates.push({ index, ...option });
+        }
+      }
+      candidates.sort((a, b) => a.gap - b.gap);
+      const best = candidates[0];
+      // At a junction, do not choose arbitrarily between similarly close ways.
+      if (!best || (candidates[1] && candidates[1].gap - best.gap < 2)) break;
+      const [segment] = remaining.splice(best.index, 1);
+      const oriented = best.reverse ? [...segment].reverse() : segment;
+      if (best.side === 'tail') {
+        chain.push(...oriented.slice(1));
+      } else {
+        chain.unshift(...oriented.slice(0, -1));
+      }
+      changed = true;
+    }
+    chains.push(chain);
+  }
+  return { type: 'MultiLineString', coordinates: chains };
+}
+
 /**
  * Finds the closest point on a LineString/MultiLineString and estimates
  * progress along its ordered coordinate parts. No turn instructions are
@@ -34,48 +91,53 @@ export function matchPositionToRoute(
     : geometry.type === 'MultiLineString'
       ? geometry.coordinates as Coordinate[][]
       : [];
-  const segments: { a: Coordinate; b: Coordinate; startMeters: number; length: number }[] = [];
-  let totalMeters = 0;
+  const lines: Coordinate[][] = geometry.type === 'LineString'
+    ? [geometry.coordinates as Coordinate[]]
+    : geometry.type === 'MultiLineString'
+      ? geometry.coordinates as Coordinate[][]
+      : [];
+  let best: RouteMatch | null = null;
 
-  for (const line of lines) {
+  lines.forEach((line, lineIndex) => {
+    const segments: { a: Coordinate; b: Coordinate; startMeters: number; length: number }[] = [];
+    let lineTotalMeters = 0;
     for (let index = 0; index < line.length - 1; index += 1) {
       const a = line[index];
       const b = line[index + 1];
       const length = distance(a, b);
       if (!Number.isFinite(length) || length <= 0) continue;
-      segments.push({ a, b, startMeters: totalMeters, length });
-      totalMeters += length;
+      segments.push({ a, b, startMeters: lineTotalMeters, length });
+      lineTotalMeters += length;
     }
-  }
-  if (segments.length === 0) return null;
 
-  let best: RouteMatch | null = null;
-  for (const segment of segments) {
-    const latitudeScale = Math.cos(position[1] * Math.PI / 180);
-    const ax = (segment.a[0] - position[0]) * latitudeScale;
-    const ay = segment.a[1] - position[1];
-    const bx = (segment.b[0] - position[0]) * latitudeScale;
-    const by = segment.b[1] - position[1];
-    const dx = bx - ax;
-    const dy = by - ay;
-    const denominator = dx * dx + dy * dy;
-    const fraction = denominator === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / denominator));
-    const snapped: Coordinate = [
-      segment.a[0] + (segment.b[0] - segment.a[0]) * fraction,
-      segment.a[1] + (segment.b[1] - segment.a[1]) * fraction,
-    ];
-    const distanceFromRoute = distance(position, snapped);
-    if (!best || distanceFromRoute < best.distanceFromRoute) {
-      const progressMeters = segment.startMeters + segment.length * fraction;
-      best = {
-        distanceFromRoute,
-        progressMeters,
-        remainingMeters: Math.max(0, totalMeters - progressMeters),
-        totalMeters,
-        snappedCoordinate: snapped,
-      };
+    for (const segment of segments) {
+      const latitudeScale = Math.cos(position[1] * Math.PI / 180);
+      const ax = (segment.a[0] - position[0]) * latitudeScale;
+      const ay = segment.a[1] - position[1];
+      const bx = (segment.b[0] - position[0]) * latitudeScale;
+      const by = segment.b[1] - position[1];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const denominator = dx * dx + dy * dy;
+      const fraction = denominator === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / denominator));
+      const snapped: Coordinate = [
+        segment.a[0] + (segment.b[0] - segment.a[0]) * fraction,
+        segment.a[1] + (segment.b[1] - segment.a[1]) * fraction,
+      ];
+      const distanceFromRoute = distance(position, snapped);
+      if (!best || distanceFromRoute < best.distanceFromRoute) {
+        const progressMeters = segment.startMeters + segment.length * fraction;
+        best = {
+          distanceFromRoute,
+          lineIndex,
+          progressMeters,
+          remainingMeters: Math.max(0, lineTotalMeters - progressMeters),
+          totalMeters: lineTotalMeters,
+          snappedCoordinate: snapped,
+        };
+      }
     }
-  }
+  });
   return best;
 }
 
