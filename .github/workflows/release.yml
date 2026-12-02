@@ -34,7 +34,7 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: |
-          npm install
+          npm ci
           npm run build
       - name: Install backend dependencies
         working-directory: backend
@@ -81,6 +81,13 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ghcr.io/${{ github.repository }}/backend:${{ github.event.inputs.tag || github.ref_name }}
+      - name: Verify images are publicly pullable
+        env:
+          IMAGE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          docker logout ghcr.io
+          docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/frontend:${IMAGE_TAG}"
+          docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/backend:${IMAGE_TAG}"
 
   publish-release:
     needs: publish-images
