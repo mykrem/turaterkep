@@ -38,7 +38,7 @@ cd /opt/turaterkep
 bash scripts/backup-data.sh
 ```
 
-The script creates a timestamped compressed archive under `./backups`, validates the gzip stream before publishing it, and writes the archive and checksum atomically with private file permissions. It backs up `data/` only; it does not include `.env` or application source. Store a separate protected copy of `.env` because it may contain deployment secrets. Keep both backups outside the SD card or disk hosting the application. To restore data, stop the stack, recreate the `data/` directory, extract the archive into it with `tar -C data -xzf /path/to/backup.tar.gz`, then start the stack again.
+The script takes a shared package lock (so route/map publication and retention cannot change the offline package tree during the backup), creates a timestamped compressed archive under `./backups`, validates the gzip stream before publishing it, and writes the archive and checksum with private file permissions. If checksum publication fails, it removes the incomplete archive. It backs up `data/` only; it does not include `.env` or application source. Store a separate protected copy of `.env` because it may contain deployment secrets. Keep both backups outside the SD card or disk hosting the application. To restore data, stop the stack, recreate the `data/` directory, extract the archive into it with `tar -C data -xzf /path/to/backup.tar.gz`, then start the stack again.
 
 ## Operational checks
 

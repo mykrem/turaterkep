@@ -12,7 +12,16 @@ if [[ ! -d "$DATA_DIR" ]]; then
   exit 1
 fi
 
-mkdir -p "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR" "$DATA_DIR/packages"
+if ! command -v flock >/dev/null 2>&1; then
+  echo "A biztonságos adatmentéshez a flock (util-linux) szükséges." >&2
+  exit 1
+fi
+# Match the exclusive lock used by package builders, deploy and retention.
+# This keeps the offline map and route index/snapshot from changing mid-backup.
+exec 9>"$DATA_DIR/packages/.route-package.lock"
+flock -s 9
+
 ARCHIVE="$BACKUP_DIR/turaterkep-data-$TIMESTAMP.tar.gz"
 CHECKSUM="$ARCHIVE.sha256"
 TEMP_ARCHIVE="$(mktemp "$BACKUP_DIR/.turaterkep-data-$TIMESTAMP.XXXXXX")"
@@ -25,9 +34,14 @@ trap cleanup EXIT
 echo "Creating consistent archive from: $DATA_DIR"
 tar -C "$DATA_DIR" -czf "$TEMP_ARCHIVE" .
 gzip -t "$TEMP_ARCHIVE"
+CHECKSUM_HASH="$(sha256sum "$TEMP_ARCHIVE" | awk '{print $1}')"
+printf '%s  %s\\n' "$CHECKSUM_HASH" "$(basename "$ARCHIVE")" > "$TEMP_CHECKSUM"
 mv "$TEMP_ARCHIVE" "$ARCHIVE"
-sha256sum "$ARCHIVE" > "$TEMP_CHECKSUM"
-mv "$TEMP_CHECKSUM" "$CHECKSUM"
+if ! mv "$TEMP_CHECKSUM" "$CHECKSUM"; then
+  rm -f "$ARCHIVE"
+  echo "Nem sikerült a checksum fájl publikálása; az archívumot eltávolítottam." >&2
+  exit 1
+fi
 
 echo "Backup created: $ARCHIVE"
 echo "Checksum: $CHECKSUM"
