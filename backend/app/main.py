@@ -113,6 +113,25 @@ async def routes(
     return result
 
 
+@app.get("/api/routes/{relation_id}")
+async def full_route(relation_id: int) -> dict[str, Any]:
+    """Fetch one complete hiking relation geometry, independent of the current viewport."""
+    if relation_id <= 0:
+        raise HTTPException(400, "Relation ID must be a positive integer")
+    query = f'[out:json][timeout:35];relation({relation_id});out geom;'
+    try:
+        async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.5 (self-hosted hiking map)"}) as client:
+            response = await client.post(OVERPASS_URL, data={"data": query})
+            response.raise_for_status()
+            payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, f"OSM route data provider unavailable: {exc}") from exc
+    result = route_geojson(payload)
+    if not result["features"]:
+        raise HTTPException(404, "Hiking relation or complete geometry not found")
+    return result
+
+
 @app.get("/api/official-routes")
 async def official_routes() -> dict[str, Any]:
     return {"routes": list(official_registry().values())}
