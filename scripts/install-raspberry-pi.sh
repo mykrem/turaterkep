@@ -69,17 +69,10 @@ curl --fail --location --retry 3 "$REPOSITORY/archive/refs/heads/$BRANCH.tar.gz"
 tar -xzf "$ARCHIVE" -C "$STAGING" --strip-components=1
 
 mkdir -p "$INSTALL_DIR"
-# Preserve user data and configuration; update only application source files.
-for item in "$INSTALL_DIR/.env" "$INSTALL_DIR/data" "$INSTALL_DIR/backups"; do
-  if [[ -e "$item" ]]; then
-    mkdir -p "$TEMP_DIR/preserve"
-    cp -a "$item" "$TEMP_DIR/preserve/"
-  fi
-done
+# Never copy or replace persistent user configuration/data during an update.
+# The source archive is unpacked separately, then only application source is overlaid.
+rm -rf "$STAGING/.env" "$STAGING/data" "$STAGING/backups"
 cp -a "$STAGING/." "$INSTALL_DIR/"
-if [[ -d "$TEMP_DIR/preserve" ]]; then
-  cp -a "$TEMP_DIR/preserve/." "$INSTALL_DIR/"
-fi
 cd "$INSTALL_DIR"
 mkdir -p data/packages backups
 if [[ ! -f .env ]]; then
