@@ -155,6 +155,7 @@ async def offline_countries() -> dict[str, Any]:
             "routes_size_bytes": route_file.stat().st_size if route_file.is_file() else None,
             "routes_sha256": route_checksum,
             "routes_download_url": f"/api/offline/countries/{code}/routes" if route_checksum else None,
+            "routes_indexed": (PACKAGE_DIR / f"{code}.routes.index.json").is_file(),
         })
     return {"packages": manifest, "count": len(manifest)}
  
@@ -216,6 +217,51 @@ def clip_route_collection(data: dict[str, Any], west: float, south: float, east:
     return {"type": "FeatureCollection", "features": features}
 
 
+def _valid_viewport(south: float, west: float, north: float, east: float) -> None:
+    if south >= north or west >= east:
+        raise HTTPException(422, "Invalid route viewport bounds")
+    if (north - south) * (east - west) > MAX_BBOX_AREA:
+        raise HTTPException(413, "Area too large. Zoom in before loading hiking routes.")
+
+
+def _load_indexed_route_chunks(code: str, south: float, west: float, north: float, east: float) -> dict[str, Any]:
+    index_file = (PACKAGE_DIR / f"{code}.routes.index.json").resolve()
+    if index_file.parent != PACKAGE_DIR.resolve() or not index_file.is_file():
+        raise FileNotFoundError
+    try:
+        index = json.loads(index_file.read_text(encoding="utf-8"))
+        if index.get("format") != "tura-route-grid-v1" or not isinstance(index.get("chunks"), list):
+            raise ValueError("Invalid route index")
+        selected = [
+            chunk for chunk in index["chunks"]
+            if chunk.get("west", 181) < east and chunk.get("east", -181) > west
+            and chunk.get("south", 86) < north and chunk.get("north", -86) > south
+        ]
+        features_by_id: dict[str, dict[str, Any]] = {}
+        for chunk in selected:
+            filename = chunk.get("file", "")
+            if not isinstance(filename, str) or Path(filename).name != filename:
+                raise ValueError("Invalid route chunk filename")
+            chunk_file = (PACKAGE_DIR / f"{code}.routes.d" / filename).resolve()
+            chunk_dir = (PACKAGE_DIR / f"{code}.routes.d").resolve()
+            if chunk_dir not in chunk_file.parents or not chunk_file.is_file():
+                continue
+            payload = json.loads(chunk_file.read_text(encoding="utf-8"))
+            if payload.get("type") != "FeatureCollection" or not isinstance(payload.get("features"), list):
+                raise ValueError("Invalid route chunk")
+            for feature in payload["features"]:
+                feature_id = str(feature.get("id", feature.get("properties", {}).get("relation_id", "")))
+                if feature_id:
+                    features_by_id[feature_id] = feature
+        clipped = clip_route_collection(
+            {"type": "FeatureCollection", "features": list(features_by_id.values())},
+            west, south, east, north,
+        )
+        return clipped
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise HTTPException(500, "Offline hiking route index or chunk is invalid") from exc
+
+
 @app.get("/api/offline/countries/{country_code}/routes")
 async def download_country_routes(
     country_code: str,
@@ -227,26 +273,36 @@ async def download_country_routes(
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
-    file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
-    if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
-        raise HTTPException(404, "Offline hiking routes are not available for this country")
     supplied = (south is not None, west is not None, north is not None, east is not None)
     if any(supplied) and not all(supplied):
         raise HTTPException(422, "south, west, north and east must be supplied together")
+    if not all(supplied):
+        # Full-file response is retained only for legacy packages and maintenance.
+        file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
+        if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
+            raise HTTPException(404, "Offline hiking routes are not available for this country")
+        return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
+
+    _valid_viewport(south, west, north, east)
+    index_file = PACKAGE_DIR / f"{code}.routes.index.json"
+    if index_file.is_file():
+        return JSONResponse(
+            content=_load_indexed_route_chunks(code, south, west, north, east),
+            media_type="application/geo+json",
+        )
+
+    # Backward compatibility: legacy single-file country packages are still supported.
+    file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
+    if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
+        raise HTTPException(404, "Offline hiking routes are not available for this country")
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(500, "Offline hiking route package is invalid") from exc
-    if all(supplied):
-        if south >= north or west >= east:
-            raise HTTPException(422, "Invalid route viewport bounds")
-        if (north - south) * (east - west) > MAX_BBOX_AREA:
-            raise HTTPException(413, "Area too large. Zoom in before loading hiking routes.")
-        return JSONResponse(
-            content=clip_route_collection(data, west, south, east, north),
-            media_type="application/geo+json",
-        )
-    return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
+    return JSONResponse(
+        content=clip_route_collection(data, west, south, east, north),
+        media_type="application/geo+json",
+    )
 
 
 @app.get("/api/offline/countries/{country_code}/download")
