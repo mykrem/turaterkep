@@ -124,11 +124,21 @@ async def offline_countries() -> dict[str, Any]:
         if not (len(code) == 2 and code.isalpha()):
             continue
         stat = file.stat()
+        checksum_file = file.with_suffix(file.suffix + ".sha256")
+        checksum = None
+        try:
+            import re
+            checksum_match = re.match(r"^([a-fA-F0-9]{64})\\s", checksum_file.read_text(encoding="utf-8"))
+            if checksum_match:
+                checksum = checksum_match.group(1).lower()
+        except OSError:
+            pass
         manifest.append({
             "code": code,
             "name": code.upper(),
             "format": "pmtiles",
             "size_bytes": stat.st_size,
+            "sha256": checksum,
             "download_url": f"/api/offline/countries/{code}/download",
         })
     return {"packages": manifest, "count": len(manifest)}
