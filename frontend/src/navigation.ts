@@ -1,6 +1,7 @@
 export type RouteMatch = {
   distanceFromRoute: number;
   lineIndex: number;
+  componentCount: number;
   progressMeters: number;
   remainingMeters: number;
   totalMeters: number;
@@ -134,6 +135,7 @@ export function matchPositionToRoute(
         best = {
           distanceFromRoute,
           lineIndex,
+          componentCount: lines.length,
           progressMeters,
           remainingMeters: Math.max(0, lineTotalMeters - progressMeters),
           totalMeters: lineTotalMeters,
