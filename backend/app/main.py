@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
@@ -31,6 +33,24 @@ _overpass_semaphore = asyncio.Semaphore(OVERPASS_MAX_CONCURRENT_REQUESTS)
 MAX_BBOX_AREA = float(os.getenv("MAX_BBOX_AREA", "25"))
 _cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
+
+
+@contextmanager
+def _package_read_lock():
+    """Hold a shared package lock while reading a consistent published snapshot."""
+    lock_path = PACKAGE_DIR / ".route-package.lock"
+    try:
+        descriptor = os.open(lock_path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
+    except FileNotFoundError:
+        # No publisher has initialized the package store yet.
+        yield
+        return
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_SH)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
 
 def _get_cached_routes(key: str, now: float) -> dict[str, Any] | None:
     cached = _cache.get(key)
@@ -424,103 +444,106 @@ def _read_country_route_index(code: str, expected_sha256: str | None = None) -> 
 
 
 @app.get("/api/offline/countries/{country_code}/route-index")
-async def download_country_route_index(country_code: str) -> Response:
-    code = country_code.lower()
-    if len(code) != 2 or not code.isalpha():
-        raise HTTPException(400, "Country code must be a two-letter ISO code")
-    index, raw = _read_country_route_index(code)
-    digest = hashlib.sha256(raw).hexdigest()
-    return Response(
-        content=raw,
-        media_type="application/json",
-        headers={"X-Content-SHA256": digest, "ETag": f'"{digest}"', "Cache-Control": "no-cache"},
-    )
+def download_country_route_index(country_code: str) -> Response:
+    with _package_read_lock():
+        code = country_code.lower()
+        if len(code) != 2 or not code.isalpha():
+            raise HTTPException(400, "Country code must be a two-letter ISO code")
+        index, raw = _read_country_route_index(code)
+        digest = hashlib.sha256(raw).hexdigest()
+        return Response(
+            content=raw,
+            media_type="application/json",
+            headers={"X-Content-SHA256": digest, "ETag": f'"{digest}"', "Cache-Control": "no-cache"},
+        )
 
 
 @app.get("/api/offline/countries/{country_code}/route-chunks/{chunk_id}")
-async def download_country_route_chunk(
-    country_code: str,
-    chunk_id: str,
-    index_sha256: str | None = None,
-) -> Response:
-    code = country_code.lower()
-    if len(code) != 2 or not code.isalpha():
-        raise HTTPException(400, "Country code must be a two-letter ISO code")
-    index, _ = _read_country_route_index(code, index_sha256)
-    matches = [item for item in index["chunks"] if str(item.get("id")) == chunk_id]
-    if len(matches) != 1:
-        raise HTTPException(404, "Route chunk not found")
-    chunk = matches[0]
-    filename = chunk.get("file", "")
-    if not isinstance(filename, str) or Path(filename).name != filename:
-        raise HTTPException(500, "Offline hiking route chunk metadata is invalid")
-    directory = index.get("directory", f"{code}.routes.d")
-    chunk_dir = (PACKAGE_DIR / directory).resolve()
-    file = (chunk_dir / filename).resolve()
-    if chunk_dir.parent != PACKAGE_DIR.resolve() or chunk_dir not in file.parents or not file.is_file():
-        raise HTTPException(404, "Offline hiking route chunk is not available")
-    try:
-        raw = file.read_bytes()
-        digest = hashlib.sha256(raw).hexdigest()
-        expected_hash = chunk.get("sha256")
-        if not isinstance(expected_hash, str) or digest != expected_hash.lower():
-            raise ValueError("Route chunk checksum mismatch")
-        if chunk.get("size_bytes") is not None and len(raw) != chunk["size_bytes"]:
-            raise ValueError("Route chunk size mismatch")
-        payload = json.loads(raw)
-        if payload.get("type") != "FeatureCollection" or not isinstance(payload.get("features"), list):
-            raise ValueError("Invalid route chunk")
-    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
-        raise HTTPException(500, "Offline hiking route chunk is invalid") from exc
-    return Response(
-        content=raw,
-        media_type="application/geo+json",
-        headers={"X-Content-SHA256": digest, "Cache-Control": "public, max-age=3600"},
-    )
+def download_country_route_chunk(
+    with _package_read_lock():
+        country_code: str,
+        chunk_id: str,
+        index_sha256: str | None = None,
+    ) -> Response:
+        code = country_code.lower()
+        if len(code) != 2 or not code.isalpha():
+            raise HTTPException(400, "Country code must be a two-letter ISO code")
+        index, _ = _read_country_route_index(code, index_sha256)
+        matches = [item for item in index["chunks"] if str(item.get("id")) == chunk_id]
+        if len(matches) != 1:
+            raise HTTPException(404, "Route chunk not found")
+        chunk = matches[0]
+        filename = chunk.get("file", "")
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise HTTPException(500, "Offline hiking route chunk metadata is invalid")
+        directory = index.get("directory", f"{code}.routes.d")
+        chunk_dir = (PACKAGE_DIR / directory).resolve()
+        file = (chunk_dir / filename).resolve()
+        if chunk_dir.parent != PACKAGE_DIR.resolve() or chunk_dir not in file.parents or not file.is_file():
+            raise HTTPException(404, "Offline hiking route chunk is not available")
+        try:
+            raw = file.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            expected_hash = chunk.get("sha256")
+            if not isinstance(expected_hash, str) or digest != expected_hash.lower():
+                raise ValueError("Route chunk checksum mismatch")
+            if chunk.get("size_bytes") is not None and len(raw) != chunk["size_bytes"]:
+                raise ValueError("Route chunk size mismatch")
+            payload = json.loads(raw)
+            if payload.get("type") != "FeatureCollection" or not isinstance(payload.get("features"), list):
+                raise ValueError("Invalid route chunk")
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise HTTPException(500, "Offline hiking route chunk is invalid") from exc
+        return Response(
+            content=raw,
+            media_type="application/geo+json",
+            headers={"X-Content-SHA256": digest, "Cache-Control": "public, max-age=3600"},
+        )
 
 
 @app.get("/api/offline/countries/{country_code}/routes")
-async def download_country_routes(
-    country_code: str,
-    south: float | None = Query(None, ge=-85, le=85),
-    west: float | None = Query(None, ge=-180, le=180),
-    north: float | None = Query(None, ge=-85, le=85),
-    east: float | None = Query(None, ge=-180, le=180),
-) -> Any:
-    code = country_code.lower()
-    if len(code) != 2 or not code.isalpha():
-        raise HTTPException(400, "Country code must be a two-letter ISO code")
-    supplied = (south is not None, west is not None, north is not None, east is not None)
-    if any(supplied) and not all(supplied):
-        raise HTTPException(422, "south, west, north and east must be supplied together")
-    if not all(supplied):
-        # Full-file response is retained only for legacy packages and maintenance.
+def download_country_routes(
+    with _package_read_lock():
+        country_code: str,
+        south: float | None = Query(None, ge=-85, le=85),
+        west: float | None = Query(None, ge=-180, le=180),
+        north: float | None = Query(None, ge=-85, le=85),
+        east: float | None = Query(None, ge=-180, le=180),
+    ) -> Any:
+        code = country_code.lower()
+        if len(code) != 2 or not code.isalpha():
+            raise HTTPException(400, "Country code must be a two-letter ISO code")
+        supplied = (south is not None, west is not None, north is not None, east is not None)
+        if any(supplied) and not all(supplied):
+            raise HTTPException(422, "south, west, north and east must be supplied together")
+        if not all(supplied):
+            # Full-file response is retained only for legacy packages and maintenance.
+            file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
+            if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
+                raise HTTPException(404, "Offline hiking routes are not available for this country")
+            return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
+
+        _valid_viewport(south, west, north, east)
+        index_file = PACKAGE_DIR / f"{code}.routes.index.json"
+        if index_file.is_file():
+            _read_country_route_index(code)
+            return JSONResponse(
+                content=_load_indexed_route_chunks(code, south, west, north, east),
+                media_type="application/geo+json",
+            )
+
+        # Backward compatibility: legacy single-file country packages are still supported.
         file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
         if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
             raise HTTPException(404, "Offline hiking routes are not available for this country")
-        return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
-
-    _valid_viewport(south, west, north, east)
-    index_file = PACKAGE_DIR / f"{code}.routes.index.json"
-    if index_file.is_file():
-        _read_country_route_index(code)
+        try:
+            data = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(500, "Offline hiking route package is invalid") from exc
         return JSONResponse(
-            content=_load_indexed_route_chunks(code, south, west, north, east),
+            content=clip_route_collection(data, west, south, east, north),
             media_type="application/geo+json",
         )
-
-    # Backward compatibility: legacy single-file country packages are still supported.
-    file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
-    if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
-        raise HTTPException(404, "Offline hiking routes are not available for this country")
-    try:
-        data = json.loads(file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(500, "Offline hiking route package is invalid") from exc
-    return JSONResponse(
-        content=clip_route_collection(data, west, south, east, north),
-        media_type="application/geo+json",
-    )
 
 
 @app.get("/api/offline/countries/{country_code}/download")

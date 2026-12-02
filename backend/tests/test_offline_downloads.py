@@ -441,3 +441,47 @@ def test_country_manifest_returns_empty_when_package_directory_is_missing(tmp_pa
     assert response.status_code == 200
     assert response.json() == {"packages": [], "count": 0}
     assert not missing_package_dir.exists()
+
+
+def test_route_index_endpoint_waits_for_exclusive_package_publication_lock(tmp_path, monkeypatch):
+    import fcntl
+    import fcntl
+    import hashlib
+    import json
+    import os
+    import threading
+    import time
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    index = json.dumps({"format": "tura-route-grid-v1", "chunks": []}).encode()
+    (package_dir / "hu.routes.index.json").write_bytes(index)
+    (package_dir / "hu.routes.index.json.sha256").write_text(
+        f"{hashlib.sha256(index).hexdigest()}  hu.routes.index.json\\n", encoding="utf-8"
+    )
+    lock_path = package_dir / ".route-package.lock"
+    lock_path.touch()
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    lock_fd = os.open(lock_path, os.O_RDONLY)
+    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    finished = threading.Event()
+    result = {}
+
+    def request_index():
+        result["response"] = TestClient(app).get("/api/offline/countries/hu/route-index")
+        finished.set()
+
+    worker = threading.Thread(target=request_index)
+    worker.start()
+    try:
+        time.sleep(0.15)
+        assert not finished.is_set(), "The API reader must wait while a publisher holds the exclusive lock"
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+    worker.join(timeout=3)
+
+    assert finished.is_set()
+    assert result["response"].status_code == 200
+    assert result["response"].content == index
