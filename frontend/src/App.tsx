@@ -214,41 +214,7 @@ export default function App() {
       const archive = new PMTiles(archiveUrl);
       pmtilesProtocol.add(archive);
       const header = await archive.getHeader();
-      let routeMessage = 'Ehhez az országhoz nincs közzétett offline útvonalcsomag.';
-      let cachedRoutePackageUsed = false;
-      try {
-        const catalogueResponse = await fetch('/api/offline/countries');
-        if (catalogueResponse.ok) {
-          const catalogue = await catalogueResponse.json() as { packages?: CountryPackage[] };
-          const routePackage = catalogue.packages?.find(item => item.code === code);
-          if (routePackage?.routes_sha256 && routePackage.routes_download_url) {
-            const cachedRoutes = await getCountryRoutes(code, routePackage.routes_sha256);
-            if (cachedRoutes) {
-              routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
-              cachedRoutePackageUsed = true;
-            } else {
-              const response = await fetch(routePackage.routes_download_url, { cache: 'no-store' });
-              if (response.ok) {
-                routeDataRef.current = await saveCountryRoutes(code, routePackage.routes_sha256, await response.arrayBuffer()) as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
-              }
-            }
-            if (routeDataRef.current.features.length) {
-              routeMessage = cachedRoutePackageUsed
-                ? `${routeDataRef.current.features.length} naprakész offline útvonalszakasz (helyi csomag).`
-                : `${routeDataRef.current.features.length} offline útvonalszakasz letöltve és ellenőrizve.`;
-            }
-          }
-        }
-      } catch {
-        // Fall back to a previously installed route package when the API is unavailable.
-      }
-      if (!routeDataRef.current.features.length) {
-        const cachedRoutes = await getCountryRoutes(code);
-        if (cachedRoutes) {
-          routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
-          routeMessage = `${routeDataRef.current.features.length} korábban letöltött offline útvonalszakasz.`;
-        }
-      }
+      const routeMessage = 'Az útvonalak nézetenként, igény szerint töltődnek be; a korábban megnyitott területek offline gyorsítótárból is elérhetők.';
       map.setStyle(offlineStyle(archiveUrl));
       map.once('style.load', () => map.flyTo({ center: [header.centerLon, header.centerLat], zoom: Math.max(5, Math.min(9, header.maxZoom - 3)) }));
       setOfflineCountry(code);
@@ -284,14 +250,31 @@ export default function App() {
       east: bounds.east.toFixed(5),
     });
     if (offlineCountry) {
-      const countryRoutes = await getCountryRoutes(offlineCountry);
-      if (countryRoutes) {
-        routeDataRef.current = countryRoutes as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
+      setStatus('Az ország útvonalainak lekérése a látható térképterülethez…');
+      try {
+        const response = await fetch(`/api/offline/countries/${offlineCountry}/routes?${params.toString()}`);
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
+        routeDataRef.current = data;
+        let cacheSaved = true;
+        try {
+          await saveRouteCache(bounds, data);
+        } catch {
+          cacheSaved = false;
+        }
         const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
-        source?.setData(routeDataRef.current);
-        setStatus(`Offline útvonalak: ${countryRoutes.features.length} szakasz`);
-      } else {
-        setStatus('Ehhez az országhoz nincs telepített offline útvonalcsomag. Internetkapcsolattal előbb nyisd meg az ország offline térképét.');
+        source?.setData(data);
+        setStatus(`Offline országútvonalak: ${data.features.length} útvonal a látható területen${cacheSaved ? ' • nézet mentve' : ''}`);
+      } catch {
+        const cached = await getCachedRoutes(bounds);
+        if (cached) {
+          routeDataRef.current = cached as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
+          const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
+          source?.setData(routeDataRef.current);
+          setStatus(`Mentett offline útvonalnézet: ${cached.features.length} útvonal`);
+        } else {
+          setStatus('Ehhez a térképterülethez nincs mentett útvonaladat. Internetkapcsolattal töltsd be először ezt a nézetet.');
+        }
       }
       return;
     }
