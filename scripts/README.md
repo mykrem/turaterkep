@@ -62,3 +62,21 @@ The route exporter creates one GeoJSON feature per OSM relation and combines its
 
 
 The country GeoJSON remains a single source package on the server. The API serves viewport-clipped route geometry on demand, so the browser does not need to download the entire country's route dataset to open an offline basemap. Viewed route areas are stored in the bounded IndexedDB viewport cache and can be reopened offline.
+
+
+## Spatial indexing of route packages
+
+The route builder creates a grid index alongside the route data. By default, each cell spans 1 degree; override with `GRID_DEGREES=0.5` or another value between 0 and 10. Generated files are:
+
+- `{iso2}.routes.index.json`: cell bounds, filenames, byte sizes, SHA-256 checksums and feature counts.
+- `{iso2}.routes.d/g{x}_{y}.geojson`: relation features assigned to each intersected cell.
+
+A relation crossing multiple cells is deliberately present in each relevant chunk with the same stable OSM relation ID. The API deduplicates those features and clips their geometry to the requested viewport. Only intersecting chunks are opened for a viewport request. The original `{iso2}.routes.geojson` is retained for compatibility with existing deployments; an indexed package takes precedence when its index is present.
+
+Regenerate packages after deploying this version:
+
+```sh
+bash scripts/build-country-routes.sh hu HU
+```
+
+The index is published last so requests continue to use the previous index while a new build is being prepared. Build on a workstation for large countries; chunk generation still requires the complete Overpass response in memory during the build.
