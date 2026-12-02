@@ -63,14 +63,23 @@ cp "$INDEX.sha256" "$LOCAL_STAGE/hu.routes.index.json.sha256"
 cp -a "$PACKAGE_DIR/$VERSION_DIR" "$LOCAL_STAGE/"
 
 echo "Távoli előellenőrzés: $REMOTE"
-ssh "$REMOTE" "command -v python3 >/dev/null && command -v flock >/dev/null && test -s '$REMOTE_DIR/scripts/verify-country-package.py' && test -d '$REMOTE_DIR'"
+ssh "$REMOTE" "command -v docker >/dev/null && docker compose version >/dev/null && command -v flock >/dev/null && test -s '$REMOTE_DIR/scripts/verify-country-package.py' && test -f '$REMOTE_DIR/docker-compose.yml' && test -d '$REMOTE_DIR'"
 
 echo "Távoli előkészítés: $REMOTE:$REMOTE_STAGE"
 ssh "$REMOTE" "mkdir -p '$REMOTE_STAGE' '$REMOTE_DIR/data/packages'"
 REMOTE_STAGE_CREATED=true
 rsync --archive --delete "$LOCAL_STAGE/" "$REMOTE:$REMOTE_STAGE/"
 
-ssh "$REMOTE" "python3 '$REMOTE_DIR/scripts/verify-country-package.py' '$REMOTE_STAGE' --country hu"
+ssh "$REMOTE" bash -s -- "$REMOTE_DIR" "$REMOTE_STAGE" <<'VERIFY_SCRIPT'
+set -Eeuo pipefail
+PROJECT_DIR="$1"
+STAGE_DIR="$2"
+cd "$PROJECT_DIR"
+docker compose run --rm --no-deps --user 0:0 \
+  -v "$PROJECT_DIR/scripts:/maintenance:ro" \
+  -v "$STAGE_DIR:/staging:ro" \
+  api python /maintenance/verify-country-package.py /staging --country hu
+VERIFY_SCRIPT
 
 ssh "$REMOTE" bash -s -- "$REMOTE_DIR" "$REMOTE_STAGE" <<'REMOTE_SCRIPT'
 set -Eeuo pipefail
@@ -84,12 +93,8 @@ trap 'rm -rf -- "$STAGE_DIR"' EXIT
 exec 9>"$TARGET_DIR/.route-package.lock"
 flock -x 9
 
-VERSION_DIR="$(python3 - "$STAGE_DIR/hu.routes.index.json" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as handle:
-    print(json.load(handle)["directory"])
-PY
-)"
+VERSION_DIR="$(cd "$PROJECT_DIR" && docker compose run --rm --no-deps --user 0:0 \
+  -v "$STAGE_DIR:/staging:ro" api python -c 'import json; print(json.load(open("/staging/hu.routes.index.json", encoding="utf-8"))["directory"])')"
 if [[ ! "$VERSION_DIR" =~ ^hu\.routes\.[0-9]{8}T[0-9]{6}Z\.d$ || ! -d "$STAGE_DIR/$VERSION_DIR" ]]; then
   echo "Hibás vagy hiányzó route snapshot." >&2
   exit 1
