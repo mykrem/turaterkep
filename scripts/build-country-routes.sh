@@ -18,9 +18,16 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_DIR="${PACKAGE_DIR:-$ROOT_DIR/data/packages}"
 OVERPASS_URL="${OVERPASS_URL:-https://overpass-api.de/api/interpreter}"
 GRID_DEGREES="${GRID_DEGREES:-1}"
+mkdir -p "$PACKAGE_DIR"
+# Serialize builders and cleanup so maintenance cannot remove an in-progress publish.
+if ! command -v flock >/dev/null 2>&1; then
+  echo "Hiba: a flock parancs szükséges (util-linux)." >&2
+  exit 1
+fi
+exec 9>"$PACKAGE_DIR/.route-package.lock"
+flock -x 9
 BUILD_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 PUBLISHED_DIR="$ISO2.routes.$BUILD_ID.d"
-mkdir -p "$PACKAGE_DIR"
 TEMP_JSON="$(mktemp)"
 TEMP_DIR="$PACKAGE_DIR/.$ISO2.routes.building"
 FINAL_DIR="$PACKAGE_DIR/$ISO2.routes.d"
