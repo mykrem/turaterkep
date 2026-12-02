@@ -641,11 +641,17 @@ export default function App() {
       if (!match) return;
       setNavigationMatch(match);
       const wasAtLoadedEndpoint = arrivalStateRef.current.arrived;
-      arrivalStateRef.current = updateArrivalState(
-        arrivalStateRef.current,
-        match.remainingMeters,
-        match.distanceFromRoute,
-      );
+      if (match.componentCount === 1) {
+        arrivalStateRef.current = updateArrivalState(
+          arrivalStateRef.current,
+          match.remainingMeters,
+          match.distanceFromRoute,
+        );
+      } else {
+        // A disconnected relation has no reliable single endpoint; never
+        // report arrival at the end of one arbitrary component.
+        arrivalStateRef.current = INITIAL_ARRIVAL_STATE;
+      }
       if (arrivalStateRef.current.arrived) {
         if (!wasAtLoadedEndpoint) {
           setNavigationArrivedAt(Date.now());
@@ -1049,10 +1055,11 @@ export default function App() {
           {selectedRoute ? <>
             <p>{selectedRoute.properties?.name || 'Névtelen túraútvonal'}{selectedRoute.properties?.ref ? ' · ' + selectedRoute.properties.ref : ''}</p>
             {navigationMatch && <div className="track-stats">
-              <strong>{(navigationMatch.remainingMeters / 1000).toFixed(2)} km</strong><span>Hátralévő távolság</span>
+              <strong>{(navigationMatch.remainingMeters / 1000).toFixed(2)} km</strong><span>{navigationMatch.componentCount === 1 ? 'Hátralévő geometriai távolság' : 'Hátralévő távolság ezen a szakaszon'}</span>
               <strong>{Math.round(navigationMatch.distanceFromRoute)} m</strong><span>Távolság az útvonaltól</span>
-              <span>{Math.round(navigationMatch.progressMeters / Math.max(1, navigationMatch.totalMeters) * 100)}% teljesítve</span>
+              <span>{Math.round(navigationMatch.progressMeters / Math.max(1, navigationMatch.totalMeters) * 100)}% {navigationMatch.componentCount === 1 ? 'geometriai előrehaladás' : 'szakaszon belüli előrehaladás'}</span>
             </div>}
+            {navigationMatch && navigationMatch.componentCount > 1 && <p className="navigation-warning">Ez az OSM útvonal több különálló geometriai részből áll. A hátralévő távolság csak az aktuális részre vonatkozik; végponti érkezést nem jelzünk.</p>}
             {navigationArrivedAt !== null && <div className="navigation-arrival">
               <b>A betöltött szakasz végpontjához értél</b>
               <span>Navigációs idő: {Math.max(0, Math.round((navigationArrivedAt - (navigationStartedAt ?? navigationArrivedAt)) / 60000))} perc</span>
