@@ -184,3 +184,22 @@ When relation geometry contains disconnected components after endpoint reconstru
 ### Navigációs irány kiválasztása
 
 A navigációs panelen a felhasználó válthat a betöltött útvonalgeometria A→B és B→A iránya között. A fordítás a LineString koordinátasorrendjét, illetve MultiLineString esetén a vonalszakaszok sorrendjét és irányát is megfordítja. Az A/B jelölés kizárólag a betöltött geometria két végére utal, nem hivatalos túrakezdő- és célpontra. Navigáció közben az irány nem módosítható; leállítás után választható újra.
+
+
+## Deployment configuration and operations
+
+Copy `.env.example` to `.env` before deployment. The Compose stack keeps the API private to the internal Docker network and exposes only the Nginx frontend. See [deployment operations](deploy/README.md) for installation, update, backup and restore guidance.
+
+Run the static deployment configuration check with:
+
+```sh
+bash scripts/verify-deployment.sh
+```
+
+Back up persistent offline package data with:
+
+```sh
+bash scripts/backup-data.sh
+```
+
+The backup script writes a timestamped archive and SHA-256 sidecar under `backups/`. Backups are excluded from container build contexts and should be copied to separate storage.
