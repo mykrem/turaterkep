@@ -518,7 +518,11 @@ export default function App() {
     map.on('error', event => {
       if (event.error) setStatus('Térképhiba: ' + event.error.message);
     });
-    map.on('moveend', () => scheduleRouteLoad());
+    map.on('moveend', () => {
+      // GPS camera-follow movement must not trigger a fresh Overpass/chunk load on every fix.
+      if (navigationWatchRef.current !== null && followLocationRef.current) return;
+      scheduleRouteLoad();
+    });
     return () => {
       cancelRouteLoad();
       stopGpsWatch();
