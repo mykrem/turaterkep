@@ -104,10 +104,10 @@ The SHA-256 digest of the active route index is also its immutable package versi
 
 Immutable route chunk directories are retained so browsers with an older index can finish in-flight requests after a package update. The maintenance utility coordinates with the route builder through the shared `.route-package.lock`; neither operation can delete or publish version directories while the other is running.
 
-Run a dry-run report on the host that stores `data/packages`:
+Run a dry-run report through the API Docker image (no host Python installation is needed):
 
 ```sh
-python3 scripts/cleanup-route-versions.py
+bash scripts/cleanup-route-versions-container.sh
 ```
 
 Default retention policy, evaluated independently for each country:
@@ -121,27 +121,16 @@ Default retention policy, evaluated independently for each country:
 The command never deletes by default. Review the report, then explicitly apply it:
 
 ```sh
-python3 scripts/cleanup-route-versions.py --apply
+bash scripts/cleanup-route-versions-container.sh --apply
 ```
 
 Tune the policy with `--keep`, `--max-versions`, `--max-country-bytes` (bytes; zero disables the size limit), and `--min-age-hours`. For example:
 
 ```sh
-python3 scripts/cleanup-route-versions.py --country hu --keep 2 --max-versions 4 --max-country-bytes 8589934592 --min-age-hours 168
+bash scripts/cleanup-route-versions-container.sh --country hu --keep 2 --max-versions 4 --max-country-bytes 8589934592 --min-age-hours 168
 ```
 
-### Optional weekly systemd maintenance
-
-An opt-in weekly service and timer are provided in `scripts/systemd/`. Before enabling them, edit the service's `User`, `Group`, and paths to match the account and checkout that own `data/packages`. Run the route builder and cleanup under the same account so they can share the lock file. Then install and enable:
-
-```sh
-sudo cp scripts/systemd/turaterkep-route-cleanup.service /etc/systemd/system/
-sudo cp scripts/systemd/turaterkep-route-cleanup.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now turaterkep-route-cleanup.timer
-```
-
-The timer runs weekly on Sunday around 04:30 with a randomized delay. Check its next run and logs with `systemctl list-timers` and `journalctl -u turaterkep-route-cleanup.service`. Scheduling is opt-in; no timer is enabled automatically by deployment.
+Route retention cleanup is deliberately not scheduled by a host systemd timer. Run it manually through `scripts/cleanup-route-versions-container.sh`; the utility executes inside the API image and accesses only the persistent package directory. This keeps all Túratérkép maintenance code inside Docker.
 
 The 8 GiB budget applies to immutable route-version directories only; it does not include the country's PMTiles basemap archive or legacy single-file GeoJSON. The cleanup process serializes with the route builder using the same lock file.
 
