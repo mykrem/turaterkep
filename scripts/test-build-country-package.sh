@@ -11,11 +11,19 @@ cat > "$TEMP_ROOT/bin/docker" <<'DOCKER'
 set -Eeuo pipefail
 output=""
 mount=""
-previous=""
-for arg in "$@"; do
-  case "$arg" in
-    --output=*) output="${arg#--output=}" ;;
-    *:/build) mount="${arg%:/build}" ;;
+while (($#)); do
+  case "$1" in
+    -v)
+      mount="${2%:/build}"
+      shift 2
+      ;;
+    --output=*)
+      output="${1#--output=}"
+      shift
+      ;;
+    *)
+      shift
+      ;;
   esac
 done
 [[ -n "$output" && -n "$mount" ]] || { echo "missing --output or /build mount" >&2; exit 90; }
