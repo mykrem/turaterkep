@@ -154,3 +154,50 @@ def test_full_route_endpoint_rejects_non_positive_relation_id():
     response = TestClient(app).get("/api/routes/0")
 
     assert response.status_code == 400
+
+
+
+def test_route_cache_evicts_least_recently_used_entry(monkeypatch):
+    from app import main
+
+    main._cache.clear()
+    monkeypatch.setattr(main, "CACHE_TTL", 60)
+    monkeypatch.setattr(main, "CACHE_MAX_ENTRIES", 2)
+
+    main._store_cached_routes("first", {"name": "first"}, 0)
+    main._store_cached_routes("second", {"name": "second"}, 1)
+    assert main._get_cached_routes("first", 2) == {"name": "first"}
+
+    main._store_cached_routes("third", {"name": "third"}, 3)
+
+    assert "first" in main._cache
+    assert "second" not in main._cache
+    assert main._get_cached_routes("third", 4) == {"name": "third"}
+
+
+def test_route_cache_discards_expired_entries(monkeypatch):
+    from app import main
+
+    main._cache.clear()
+    monkeypatch.setattr(main, "CACHE_TTL", 5)
+    monkeypatch.setattr(main, "CACHE_MAX_ENTRIES", 3)
+
+    main._store_cached_routes("expired", {"name": "old"}, 0)
+    assert main._get_cached_routes("expired", 5) is None
+    assert "expired" not in main._cache
+
+
+def test_route_cache_removes_expired_entries_before_capacity_eviction(monkeypatch):
+    from app import main
+
+    main._cache.clear()
+    monkeypatch.setattr(main, "CACHE_TTL", 5)
+    monkeypatch.setattr(main, "CACHE_MAX_ENTRIES", 2)
+
+    main._store_cached_routes("expired", {"name": "old"}, 0)
+    main._store_cached_routes("active", {"name": "current"}, 4)
+    main._store_cached_routes("new", {"name": "new"}, 6)
+
+    assert "expired" not in main._cache
+    assert "active" in main._cache
+    assert "new" in main._cache

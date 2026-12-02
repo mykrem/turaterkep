@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections import OrderedDict
 import re
 import time
 from pathlib import Path
@@ -19,8 +20,31 @@ PACKAGE_DIR = DATA_DIR / "packages"
 REGISTRY_FILE = APP_DIR / "data" / "official_routes.json"
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 CACHE_TTL = int(os.getenv("ROUTE_CACHE_TTL", "900"))
+CACHE_MAX_ENTRIES = max(1, int(os.getenv("ROUTE_CACHE_MAX_ENTRIES", "256")))
 MAX_BBOX_AREA = float(os.getenv("MAX_BBOX_AREA", "25"))
-_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+
+
+def _get_cached_routes(key: str, now: float) -> dict[str, Any] | None:
+    cached = _cache.get(key)
+    if cached is None:
+        return None
+    if now - cached[0] >= CACHE_TTL:
+        del _cache[key]
+        return None
+    _cache.move_to_end(key)
+    return cached[1]
+
+
+def _store_cached_routes(key: str, value: dict[str, Any], now: float) -> None:
+    # Remove expired entries first so idle keys do not occupy the bounded cache.
+    expired = [cache_key for cache_key, (created_at, _) in _cache.items() if now - created_at >= CACHE_TTL]
+    for cache_key in expired:
+        _cache.pop(cache_key, None)
+    _cache.pop(key, None)
+    while len(_cache) >= CACHE_MAX_ENTRIES:
+        _cache.popitem(last=False)
+    _cache[key] = (now, value)
 
 app = FastAPI(title="Túratérkép API", version="0.2.0")
 app.add_middleware(
@@ -97,9 +121,9 @@ async def routes(
         raise HTTPException(413, "Area too large. Zoom in before loading hiking routes.")
     key = f"{south:.3f}:{west:.3f}:{north:.3f}:{east:.3f}"
     now = time.monotonic()
-    cached = _cache.get(key)
-    if cached and now - cached[0] < CACHE_TTL:
-        return cached[1]
+    cached = _get_cached_routes(key, now)
+    if cached is not None:
+        return cached
     query = f'[out:json][timeout:35];relation["route"="hiking"]({south},{west},{north},{east});out geom;'
     try:
         async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.2 (self-hosted hiking map)"}) as client:
@@ -109,7 +133,7 @@ async def routes(
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, f"OSM route data provider unavailable: {exc}") from exc
     result = route_geojson(payload)
-    _cache[key] = (now, result)
+    _store_cached_routes(key, result, now)
     return result
 
 
