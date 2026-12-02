@@ -57,18 +57,20 @@ def route_geojson(osm: dict[str, Any]) -> dict[str, Any]:
             "official_source": meta.get("source", "") if meta else "",
             "official_verified_at": meta.get("verified_at", "") if meta else "",
         }
+        lines = []
         for member in relation.get("members", []):
             if member.get("type") != "way":
                 continue
             geometry = member.get("geometry") or []
             coordinates = [[point["lon"], point["lat"]] for point in geometry if "lon" in point and "lat" in point]
-            if len(coordinates) < 2:
-                continue
+            if len(coordinates) >= 2:
+                lines.append(coordinates)
+        if lines:
             features.append({
                 "type": "Feature",
-                "id": f'{relation.get("id")}-{member.get("ref")}',
+                "id": str(relation.get("id")),
                 "properties": props,
-                "geometry": {"type": "LineString", "coordinates": coordinates},
+                "geometry": {"type": "MultiLineString", "coordinates": lines},
             })
     return {"type": "FeatureCollection", "features": features}
 
