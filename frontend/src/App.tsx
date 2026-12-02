@@ -176,6 +176,7 @@ export default function App() {
   const mapNode = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const routeDataRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>>({ type: 'FeatureCollection', features: [] });
+  const fullRouteDataRef = useRef<Map<string, GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>>>(new Map());
   const downloadControllers = useRef<Record<string, AbortController>>({});
   const routeRequestRef = useRef<AbortController | null>(null);
   const geolocationWatchRef = useRef<number | null>(null);
@@ -536,22 +537,50 @@ export default function App() {
     };
   }, []);
 
-  function selectRouteAtClick(event: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) {
+  async function selectRouteAtClick(event: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) {
     const clicked = event.features?.[0];
     if (!clicked) return;
     const id = String(clicked.id ?? clicked.properties?.relation_id ?? '');
-    const route = routeDataRef.current.features.find(feature =>
+    const visibleRoute = routeDataRef.current.features.find(feature =>
       String(feature.id ?? feature.properties?.relation_id ?? '') === id,
     );
-    if (!route) return;
-    setSelectedRoute(route);
+    if (!visibleRoute) return;
+
+    setSelectedRoute(visibleRoute);
     setNavigationMatch(null);
     setNavigationOffRoute(false);
     arrivalStateRef.current = INITIAL_ARRIVAL_STATE;
     setNavigationStartedAt(null);
     setNavigationArrivedAt(null);
     setPanel('navigation');
-    setStatus('Kiválasztott útvonal: ' + (route.properties?.name || 'Névtelen túraútvonal'));
+    setStatus('A teljes túraútvonal geometriájának betöltése…');
+
+    const cachedFullRoute = fullRouteDataRef.current.get(id);
+    if (cachedFullRoute) {
+      setSelectedRoute(cachedFullRoute);
+      setStatus('Teljes útvonal betöltve: ' + (cachedFullRoute.properties?.name || 'Névtelen túraútvonal'));
+      return;
+    }
+
+    if (offlineCountryRef.current) {
+      setStatus('Csak a korábban letöltött térképrész útvonalgeometriája érhető el offline.');
+      return;
+    }
+
+    try {
+      const response = await fetch('/api/routes/' + encodeURIComponent(id));
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const collection = await response.json() as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
+      const fullRoute = collection.features.find(feature =>
+        String(feature.id ?? feature.properties?.relation_id ?? '') === id,
+      );
+      if (!fullRoute?.geometry) throw new Error('A teljes útvonalgeometria hiányzik.');
+      fullRouteDataRef.current.set(id, fullRoute);
+      setSelectedRoute(fullRoute);
+      setStatus('Teljes útvonal betöltve: ' + (fullRoute.properties?.name || 'Névtelen túraútvonal'));
+    } catch {
+      setStatus('A teljes útvonal nem tölthető be; a látható térképrészlet marad kijelölve.');
+    }
   }
 
   useEffect(() => {
@@ -889,6 +918,10 @@ export default function App() {
               return;
             }
             const features = loadedCollections.flatMap(collection => collection?.features ?? []) as GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>[];
+            for (const feature of features) {
+              const id = String(feature.id ?? feature.properties?.relation_id ?? '');
+              if (id && feature.geometry) fullRouteDataRef.current.set(id, feature);
+            }
             const data = clipRouteFeatures(features, bounds);
             routeDataRef.current = data;
             const missing = selectedChunks.length - cacheHits - networkHits;
@@ -1025,7 +1058,7 @@ export default function App() {
               : <button className="primary-button" onClick={startNavigation}>Navigáció indítása</button>}
             <button className="secondary-button" onClick={() => { stopNavigation(); setSelectedRoute(null); setNavigationMatch(null); }}>Útvonal kijelölésének törlése</button>
           </> : <p>Kattints egy betöltött túraútvonalra a térképen a navigáció indításához.</p>}
-          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. A betöltött geometria utolsó pontjának közelségét három, attól legfeljebb 30 méterre és a vonaltól legfeljebb 35 méterre mért GPS-fix jelzi. Mivel a térképadat viewport szerint vágott lehet, ez nem igazolja a teljes túra végét. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje nem minden esetben alkalmas erre.</p>
+          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. A betöltött geometria utolsó pontjának közelségét három, attól legfeljebb 30 méterre és a vonaltól legfeljebb 35 méterre mért GPS-fix jelzi. Mivel a térképadat viewport szerint vágott lehet, ez nem igazolja a teljes túra végét. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat és biztos célbaérkezés-felismerést a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje és iránya nem minden esetben alkalmas erre.</p>
         </div> : panel === 'track' ? <div className="panel-content">
           <b>GPS-alapú túranapló</b>
           {currentTrack ? <>
