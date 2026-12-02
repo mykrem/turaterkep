@@ -33,7 +33,7 @@ npm run dev
 
 ## Country package generation
 
-See [`scripts/README.md`](scripts/README.md). Example: `bash scripts/build-country-package.sh hu hungary 3g`. Large country extracts should be processed on a machine with sufficient RAM and disk space, then copied to the API package volume on the Raspberry Pi.
+See [`scripts/README.md`](scripts/README.md). Examples: `bash scripts/build-country-package.sh hu hungary 3g` and `bash scripts/build-country-routes.sh hu HU`. Large country extracts should be processed on a machine with sufficient RAM and disk space, then copied to the API package volume on the Raspberry Pi.
 
 ## Raspberry Pi deployment
 
@@ -59,6 +59,6 @@ The application code is intended to be released under the MIT licence. Map data 
 
 ## Offline package format
 
-Country archives are expected at `/data/packages/{iso2}.pmtiles` and must contain OpenMapTiles-compatible vector tiles with the common `water`, `landcover`, `landuse`, `park`, `waterway`, `transportation`, `building`, and `boundary` source layers. The current map style deliberately avoids remote glyph and sprite dependencies. The browser stores downloaded archives in IndexedDB in 4 MiB chunks; the service worker exposes completed archives through local HTTP Range responses at `/offline-packages/{iso2}.pmtiles`. Successfully loaded hiking-route views are also cached in IndexedDB (up to 80 map views). When the route API is unreachable, the app can restore a previously cached view if that cached bounding box fully contains the current map view. Route data is refreshed from the API whenever an online request succeeds.
+Country archives are expected at `/data/packages/{iso2}.pmtiles` and must contain OpenMapTiles-compatible vector tiles with the common `water`, `landcover`, `landuse`, `park`, `waterway`, `transportation`, `building`, and `boundary` source layers. The current map style deliberately avoids remote glyph and sprite dependencies. The browser stores downloaded archives in IndexedDB in 4 MiB chunks; the service worker exposes completed archives through local HTTP Range responses at `/offline-packages/{iso2}.pmtiles`. Successfully loaded hiking-route views are also cached in IndexedDB (up to 40 map views and 32 MiB). Separate country-wide hiking-route GeoJSON packages can be generated with the Overpass-based script; the browser verifies their SHA-256 and stores them in IndexedDB for use with downloaded offline maps. When the route API is unreachable, the app can restore a previously cached view if that cached bounding box fully contains the current map view. Route data is refreshed from the API whenever an online request succeeds.
 
 The download endpoint supports single byte ranges, allowing downloads to resume without retransmitting completed chunks. Browser storage limits still apply and vary by device/browser. SHA-256 checks detect accidental corruption or mismatched package data; they do not authenticate the publisher, so signed manifests are a future hardening step.
