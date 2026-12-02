@@ -39,6 +39,9 @@ jobs:
           python -m py_compile scripts/cleanup-route-versions.py
           python scripts/cleanup-route-versions.py --help
           bash -n scripts/build-country-routes.sh
+      - name: Test route version retention
+        working-directory: backend
+        run: pytest -q tests/test_route_version_cleanup.py
       - name: Run backend tests
         working-directory: backend
         run: pytest -q
