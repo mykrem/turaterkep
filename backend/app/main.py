@@ -274,18 +274,39 @@ def _load_indexed_route_chunks(code: str, south: float, west: float, north: floa
         raise HTTPException(500, "Offline hiking route index or chunk is invalid") from exc
 
 
-def _read_country_route_index(code: str) -> tuple[dict[str, Any], bytes]:
-    index_file = (PACKAGE_DIR / f"{code}.routes.index.json").resolve()
-    if index_file.parent != PACKAGE_DIR.resolve() or not index_file.is_file():
+def _read_country_route_index(code: str, expected_sha256: str | None = None) -> tuple[dict[str, Any], bytes]:
+    active_index_file = (PACKAGE_DIR / f"{code}.routes.index.json").resolve()
+    if active_index_file.parent != PACKAGE_DIR.resolve() or not active_index_file.is_file():
         raise HTTPException(404, "Indexed offline hiking routes are not available for this country")
     try:
-        raw = index_file.read_bytes()
-        sidecar = index_file.with_suffix(index_file.suffix + ".sha256")
-        import re
-        match = re.match(r"^([a-fA-F0-9]{64})\s", sidecar.read_text(encoding="utf-8"))
+        if expected_sha256 is not None and not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha256):
+            raise HTTPException(400, "Invalid route index version")
+        index_file = active_index_file
+        if expected_sha256 is not None:
+            active_raw = active_index_file.read_bytes()
+            if hashlib.sha256(active_raw).hexdigest() != expected_sha256.lower():
+                # Immutable snapshots live beside the chunks. Keep old versions
+                # readable while clients finish a viewport request after an update.
+                matches = []
+                for snapshot in PACKAGE_DIR.glob(f"{code}.routes.*.d/index.json"):
+                    snapshot_raw = snapshot.read_bytes()
+                    if hashlib.sha256(snapshot_raw).hexdigest() == expected_sha256.lower():
+                        matches.append((snapshot, snapshot_raw))
+                if len(matches) != 1:
+                    raise HTTPException(409, "Requested route package version is no longer available")
+                index_file, raw = matches[0]
+            else:
+                raw = active_raw
+        else:
+            raw = index_file.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
-        if not match or match.group(1).lower() != digest:
-            raise ValueError("Route index checksum mismatch")
+        if expected_sha256 is not None and digest != expected_sha256.lower():
+            raise ValueError("Route index version mismatch")
+        if index_file == active_index_file:
+            sidecar = index_file.with_suffix(index_file.suffix + ".sha256")
+            match = re.match(r"^([a-fA-F0-9]{64})\s", sidecar.read_text(encoding="utf-8"))
+            if not match or match.group(1).lower() != digest:
+                raise ValueError("Route index checksum mismatch")
         index = json.loads(raw)
         if not isinstance(index, dict) or index.get("format") != "tura-route-grid-v1" or not isinstance(index.get("chunks"), list):
             raise ValueError("Invalid route index")
@@ -327,11 +348,15 @@ async def download_country_route_index(country_code: str) -> Response:
 
 
 @app.get("/api/offline/countries/{country_code}/route-chunks/{chunk_id}")
-async def download_country_route_chunk(country_code: str, chunk_id: str) -> Response:
+async def download_country_route_chunk(
+    country_code: str,
+    chunk_id: str,
+    index_sha256: str | None = None,
+) -> Response:
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
-    index, _ = _read_country_route_index(code)
+    index, _ = _read_country_route_index(code, index_sha256)
     matches = [item for item in index["chunks"] if str(item.get("id")) == chunk_id]
     if len(matches) != 1:
         raise HTTPException(404, "Route chunk not found")
