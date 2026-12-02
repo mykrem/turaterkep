@@ -25,9 +25,10 @@ type RouteCacheEntry = {
   savedAt: number;
   byteLength: number;
 };
+type CountryRouteEntry = { code: string; sha256: string; data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>; savedAt: number; byteLength: number };
 
 const DB_NAME = 'turaterkep-offline';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const CHUNK_SIZE = 4 * 1024 * 1024;
 const MAX_ROUTE_CACHE_ENTRIES = 40;
 const MAX_ROUTE_CACHE_BYTES = 32 * 1024 * 1024;
@@ -41,6 +42,7 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('packages')) db.createObjectStore('packages', { keyPath: 'code' });
       if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks', { keyPath: ['code', 'index'] });
       if (!db.objectStoreNames.contains('route-cache')) db.createObjectStore('route-cache', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('country-routes')) db.createObjectStore('country-routes', { keyPath: 'code' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('Nem sikerült megnyitni az offline tárhelyet.'));
@@ -80,6 +82,30 @@ async function verifyPackage(meta: OfflinePackageMeta): Promise<boolean> {
     hash.update(new Uint8Array(await chunk.arrayBuffer()));
   }
   return toHex(hash.digest()) === meta.sha256.toLowerCase();
+}
+
+export async function saveCountryRoutes(
+  code: string,
+  expectedSha256: string,
+  data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>,
+): Promise<void> {
+  const digest = toHex(sha256(new TextEncoder().encode(JSON.stringify(data))));
+  if (digest !== expectedSha256.toLowerCase()) throw new Error('Az offline útvonalcsomag SHA-256 ellenőrzése sikertelen.');
+  const byteLength = new Blob([JSON.stringify(data)]).size;
+  await transaction('country-routes', 'readwrite', tx => tx.objectStore('country-routes').put({
+    code, sha256: digest, data, savedAt: Date.now(), byteLength,
+  } satisfies CountryRouteEntry));
+}
+
+export async function getCountryRoutes(
+  code: string,
+): Promise<GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties> | null> {
+  const entry = await transaction<CountryRouteEntry | undefined>(
+    'country-routes', 'readonly', tx => tx.objectStore('country-routes').get(code),
+  );
+  if (!entry) return null;
+  const digest = toHex(sha256(new TextEncoder().encode(JSON.stringify(entry.data))));
+  return digest === entry.sha256 ? entry.data : null;
 }
 
 export async function listOfflinePackages(): Promise<OfflinePackageMeta[]> {
@@ -215,8 +241,9 @@ export async function downloadCountryPackage(
 export async function deleteOfflinePackage(code: string): Promise<void> {
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(['packages', 'chunks'], 'readwrite');
+    const tx = db.transaction(['packages', 'chunks', 'country-routes'], 'readwrite');
     tx.objectStore('packages').delete(code);
+    tx.objectStore('country-routes').delete(code);
     const cursor = tx.objectStore('chunks').openCursor();
     cursor.onsuccess = () => {
       const item = cursor.result;
