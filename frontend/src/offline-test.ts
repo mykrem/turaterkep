@@ -63,7 +63,6 @@ async function preparePackage() {
   if (!fixture.ok) throw new Error('A teszt PMTiles fixture nem érhető el.');
   const bytes = await fixture.arrayBuffer();
   const checksum = await digest(bytes);
-  const controller = new AbortController();
   const ranges: string[] = [];
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
@@ -72,15 +71,29 @@ async function preparePackage() {
     }
     return originalFetch(input, init);
   };
+  let interrupted = false;
+  const firstController = new AbortController();
   try {
+    try {
+      await downloadCountryPackage(
+        'hu', bytes.byteLength, checksum, '/__fixtures__/hu.pmtiles',
+        received => { if (received > 0) firstController.abort(); },
+        firstController.signal,
+      );
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== 'AbortError') throw error;
+      interrupted = true;
+    }
+    const beforeResume = ranges.length;
     await downloadCountryPackage(
       'hu', bytes.byteLength, checksum, '/__fixtures__/hu.pmtiles',
-      () => undefined, controller.signal,
+      () => undefined, new AbortController().signal,
     );
+    const resumedRanges = ranges.slice(beforeResume);
+    setResult({ downloaded: true, interrupted, resumed: true, size: bytes.byteLength, checksum, ranges, resumedRanges });
   } finally {
     window.fetch = originalFetch;
   }
-  setResult({ downloaded: true, size: bytes.byteLength, checksum, ranges });
 }
 
 async function registerServiceWorker() {
