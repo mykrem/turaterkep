@@ -85,3 +85,16 @@ Each build writes to a new immutable versioned chunk directory and atomically pu
 ### Atomic package updates and version pinning
 
 The active index SHA-256 is the route package version. Each generated versioned chunk directory contains an `index.json` snapshot byte-for-byte identical to the active index published for that build. The builder moves the completed directory into place before replacing the active index and checksum sidecar. The API accepts `index_sha256` on chunk requests and resolves the matching immutable snapshot, allowing requests already in progress to finish against the version they loaded. Do not remove old version directories while clients may still request them; retain them during normal updates and clean them only as a separate maintenance operation.
+
+
+## Retention and cleanup of old route versions
+
+The builder publishes immutable `{iso2}.routes.{build-id}.d` directories. They are intentionally retained across updates so requests pinned to a previous index can complete. Use the cleanup utility from the repository root:
+
+```sh
+python3 scripts/cleanup-route-versions.py
+```
+
+It performs a dry run unless `--apply` is supplied. By default it keeps the two newest versions per country, always protects the directory referenced by the active index, and applies a seven-day minimum age before deletion. It validates active index paths and only considers directories matching the strict country/build timestamp naming pattern. Optional `--country hu`, `--keep N`, and `--min-age-hours N` arguments narrow or tune the policy.
+
+Review the dry-run output before applying cleanup. The utility is not automatically scheduled.
