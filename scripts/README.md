@@ -80,3 +80,8 @@ bash scripts/build-country-routes.sh hu HU
 ```
 
 Each build writes to a new immutable versioned chunk directory and atomically publishes the index last. In-flight requests can continue reading the previous version. Old version directories are retained; remove obsolete ones only after ensuring no requests still use them. Build on a workstation for large countries; chunk generation still requires the complete Overpass response in memory during the build.
+
+
+### Atomic package updates and version pinning
+
+The active index SHA-256 is the route package version. Each generated versioned chunk directory contains an `index.json` snapshot byte-for-byte identical to the active index published for that build. The builder moves the completed directory into place before replacing the active index and checksum sidecar. The API accepts `index_sha256` on chunk requests and resolves the matching immutable snapshot, allowing requests already in progress to finish against the version they loaded. Do not remove old version directories while clients may still request them; retain them during normal updates and clean them only as a separate maintenance operation.
