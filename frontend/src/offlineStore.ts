@@ -230,10 +230,14 @@ export async function saveRouteIndex(
     }
   }
   if (raw.byteLength <= MAX_ROUTE_INDEX_BYTES) {
-    await transaction('route-indexes', 'readwrite', tx => tx.objectStore('route-indexes').put({
-      code, sha256: digest, data: new Blob([raw], { type: 'application/json' }),
-      savedAt: Date.now(), byteLength: raw.byteLength,
-    } satisfies RouteIndexEntry));
+    try {
+      await transaction('route-indexes', 'readwrite', tx => tx.objectStore('route-indexes').put({
+        code, sha256: digest, data: new Blob([raw], { type: 'application/json' }),
+        savedAt: Date.now(), byteLength: raw.byteLength,
+      } satisfies RouteIndexEntry));
+    } catch {
+      // The verified index remains usable for this session when persistent storage is full.
+    }
   }
   return index;
 }
@@ -242,11 +246,21 @@ export async function getCachedRouteIndex(
   code: string,
   expectedSha256?: string,
 ): Promise<{ index: CountryRouteIndex; sha256: string } | null> {
-  const entry = await transaction<RouteIndexEntry | undefined>(
-    'route-indexes', 'readonly', tx => tx.objectStore('route-indexes').get(code),
-  );
+  let entry: RouteIndexEntry | undefined;
+  try {
+    entry = await transaction<RouteIndexEntry | undefined>(
+      'route-indexes', 'readonly', tx => tx.objectStore('route-indexes').get(code),
+    );
+  } catch {
+    return null;
+  }
   if (!entry || (expectedSha256 && entry.sha256 !== expectedSha256.toLowerCase())) return null;
-  const raw = await entry.data.arrayBuffer();
+  let raw: ArrayBuffer;
+  try {
+    raw = await entry.data.arrayBuffer();
+  } catch {
+    return null;
+  }
   if (raw.byteLength !== entry.byteLength || toHex(sha256(new Uint8Array(raw))) !== entry.sha256) {
     try {
       await transaction('route-indexes', 'readwrite', tx => tx.objectStore('route-indexes').delete(code));
@@ -314,15 +328,19 @@ export async function saveRouteChunk(
   const parsed: unknown = JSON.parse(new TextDecoder().decode(raw));
   if (!isFeatureCollection(parsed)) throw new Error(`Az útvonal-chunk GeoJSON formátuma érvénytelen: ${chunkId}`);
   if (raw.byteLength <= MAX_SINGLE_ROUTE_CHUNK_BYTES) {
-    await transaction('route-chunks', 'readwrite', tx => tx.objectStore('route-chunks').put({
-      countryCode, chunkId, sha256: digest,
-      data: new Blob([raw], { type: 'application/geo+json' }),
-      savedAt: Date.now(), byteLength: raw.byteLength,
-    } satisfies RouteChunkEntry));
     try {
-      await evictRouteChunkCache();
+      await transaction('route-chunks', 'readwrite', tx => tx.objectStore('route-chunks').put({
+        countryCode, chunkId, sha256: digest,
+        data: new Blob([raw], { type: 'application/geo+json' }),
+        savedAt: Date.now(), byteLength: raw.byteLength,
+      } satisfies RouteChunkEntry));
+      try {
+        await evictRouteChunkCache();
+      } catch {
+        // A downloaded response remains usable if LRU cleanup is blocked.
+      }
     } catch {
-      // A downloaded response remains usable even if LRU cleanup is blocked.
+      // Do not discard a valid in-memory response when persistent storage is full.
     }
   }
   return parsed;
@@ -333,10 +351,15 @@ export async function getCachedRouteChunk(
   chunkId: string,
   expectedSha256: string,
 ): Promise<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties> | null> {
-  const entry = await transaction<RouteChunkEntry | undefined>(
-    'route-chunks', 'readonly',
-    tx => tx.objectStore('route-chunks').get([countryCode, chunkId, expectedSha256.toLowerCase()]),
-  );
+  let entry: RouteChunkEntry | undefined;
+  try {
+    entry = await transaction<RouteChunkEntry | undefined>(
+      'route-chunks', 'readonly',
+      tx => tx.objectStore('route-chunks').get([countryCode, chunkId, expectedSha256.toLowerCase()]),
+    );
+  } catch {
+    return null;
+  }
   if (!entry) return null;
   try {
     await transaction('route-chunks', 'readwrite', tx =>
