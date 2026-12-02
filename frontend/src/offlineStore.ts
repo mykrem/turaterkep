@@ -80,7 +80,9 @@ export async function downloadCountryPackage(
   }
 
   const existing = (await listOfflinePackages()).find(item => item.code === code);
-  const meta: OfflinePackageMeta = existing && existing.sizeBytes === sizeBytes && existing.sha256 === expectedSha256.toLowerCase()
+  const samePackage = existing && existing.sizeBytes === sizeBytes && existing.sha256 === expectedSha256.toLowerCase();
+  if (existing && !samePackage) await deleteOfflinePackage(code);
+  const meta: OfflinePackageMeta = samePackage
     ? existing
     : {
         code, sizeBytes, sha256: expectedSha256.toLowerCase(),
