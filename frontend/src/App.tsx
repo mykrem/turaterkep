@@ -400,12 +400,17 @@ export default function App() {
           if (catalogCache && Date.now() - catalogCache.fetchedAt < 60_000) {
             packageInfo = catalogCache.packages.find(item => item.code === country);
           } else {
-            const catalogResponse = await fetch('/api/offline/countries', { signal: controller.signal });
-            if (catalogResponse.ok) {
-              const catalogData = await catalogResponse.json() as { packages?: CountryPackage[] };
-              const catalogPackages = catalogData.packages ?? [];
-              routeCatalogRef.current = { fetchedAt: Date.now(), packages: catalogPackages };
-              packageInfo = catalogPackages.find(item => item.code === country);
+            try {
+              const catalogResponse = await fetch('/api/offline/countries', { signal: controller.signal });
+              if (catalogResponse.ok) {
+                const catalogData = await catalogResponse.json() as { packages?: CountryPackage[] };
+                const catalogPackages = catalogData.packages ?? [];
+                routeCatalogRef.current = { fetchedAt: Date.now(), packages: catalogPackages };
+                packageInfo = catalogPackages.find(item => item.code === country);
+              }
+            } catch (error) {
+              if (controller.signal.aborted) throw error;
+              // Continue with the last locally verified index when the catalogue is offline.
             }
           }
           if (!isCurrent()) return;
