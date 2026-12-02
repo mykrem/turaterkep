@@ -94,7 +94,7 @@ The builder publishes immutable `{iso2}.routes.{build-id}.d` directories. They r
 Inspect cleanup candidates (dry run):
 
 ```sh
-python3 scripts/cleanup-route-versions.py
+bash scripts/cleanup-route-versions-container.sh
 ```
 
 Default policy per country:
@@ -108,25 +108,22 @@ Default policy per country:
 Apply only after reviewing the report:
 
 ```sh
-python3 scripts/cleanup-route-versions.py --apply
+bash scripts/cleanup-route-versions-container.sh --apply
 ```
 
 Options: `--country hu`, `--keep N`, `--max-versions N`, `--max-country-bytes N` (bytes; zero disables the size limit), and `--min-age-hours N`. The maximum version count must be at least the `--keep` value.
 
-### Optional systemd timer
-
-The opt-in weekly service and timer are in `scripts/systemd/`. Edit `turaterkep-route-cleanup.service` to use the deployment's actual checkout path and service account. The route builder and timer service must run as the same account to share the lock. Installation steps are documented in the root README. The timer is not enabled automatically.
-
+Cleanup is run as a one-off Docker container with `scripts/cleanup-route-versions-container.sh`. No host Python installation, cron job, or systemd timer is needed.
 
 ## Raspberry Pi installer and checks
 
-From the repository root on Debian 12 ARM64:
+On Debian 12+ ARM64, install and start the complete application with one command:
 
 ```sh
-sudo bash scripts/install-raspberry-pi.sh --install-docker
+sudo apt-get update && sudo apt-get install -y curl && curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
 ```
 
-The installer uses Docker's signed Debian APT repository, creates `.env` from the example only when it does not exist, prepares persistent directories, and validates Compose. It does not overwrite existing configuration. To build and start from the checked-out source, add `--start`. To pull a published release instead, set `TURATERKEP_VERSION` in `.env` and use `--pull-images`. Do not use image-pull mode until that tag has actually been published.
+The installer prepares Docker if needed, downloads the current source, preserves `.env`, `data/`, and `backups/`, then builds and starts the frontend and API containers. The application itself, including route maintenance, runs only in Docker. Docker Engine/containerd are the only persistent host-side runtime services.
 
 After deployment, run:
 
