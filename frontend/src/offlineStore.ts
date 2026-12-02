@@ -102,11 +102,13 @@ export async function saveCountryRoutes(
 
 export async function getCountryRoutes(
   code: string,
+  expectedSha256?: string,
 ): Promise<GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties> | null> {
   const entry = await transaction<CountryRouteEntry | undefined>(
     'country-routes', 'readonly', tx => tx.objectStore('country-routes').get(code),
   );
   if (!entry || entry.data.type !== 'FeatureCollection' || !Array.isArray(entry.data.features)) return null;
+  if (expectedSha256 && entry.sha256 !== expectedSha256.toLowerCase()) return null;
   return entry.data;
 }
 
