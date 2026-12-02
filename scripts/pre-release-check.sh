@@ -39,8 +39,9 @@ for file in scripts/*.sh; do
 done
 pass "Shell scriptek szintaxisa"
 
-python3 -m py_compile scripts/cleanup-route-versions.py
-pass "Python karbantartó script szintaxisa"
+python3 -m py_compile scripts/cleanup-route-versions.py scripts/verify-country-package.py
+python3 scripts/verify-country-package.py --self-test
+pass "Python karbantartó és offline csomagvalidátor"
 
 if [[ -d data/packages ]] && find data/packages -type f -print -quit | grep -q .; then
   echo "INFO: helyi offline csomagfájlok vannak jelen; ezek nem részei a release image-nek."
