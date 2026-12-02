@@ -506,8 +506,10 @@ export default function App() {
     map.on('style.load', () => {
       addRouteLayers(map);
       addTrackLayers(map);
-      map.on('click', 'hiking-routes-line', event => selectRouteAtClick(event));
-      map.on('click', 'official-routes-line', event => selectRouteAtClick(event));
+      map.off('click', 'hiking-routes-line', selectRouteAtClick);
+      map.off('click', 'official-routes-line', selectRouteAtClick);
+      map.on('click', 'hiking-routes-line', selectRouteAtClick);
+      map.on('click', 'official-routes-line', selectRouteAtClick);
       setMapReady(true);
     });
     map.on('error', event => {
@@ -517,6 +519,7 @@ export default function App() {
     return () => {
       cancelRouteLoad();
       stopGpsWatch();
+      stopNavigation();
       map.remove();
       maplibregl.removeProtocol('pmtiles');
       mapRef.current = null;
