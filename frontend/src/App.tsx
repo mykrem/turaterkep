@@ -604,14 +604,17 @@ export default function App() {
       const match = matchPositionToRoute(selectedRoute.geometry!, [point.longitude, point.latitude]);
       if (!match) return;
       setNavigationMatch(match);
+      const wasAtLoadedEndpoint = arrivalStateRef.current.arrived;
       arrivalStateRef.current = updateArrivalState(
         arrivalStateRef.current,
         match.remainingMeters,
         match.distanceFromRoute,
       );
       if (arrivalStateRef.current.arrived) {
-        setNavigationArrivedAt(Date.now());
-        setStatus('Elérted a jelenleg betöltött útvonalgeometria végét. Ez nem feltétlenül a teljes túra végpontja.');
+        if (!wasAtLoadedEndpoint) {
+          setNavigationArrivedAt(Date.now());
+          setStatus('Elérted a jelenleg betöltött útvonalgeometria végét. Ez nem feltétlenül a teljes túra végpontja.');
+        }
         return;
       }
       offRouteStateRef.current = updateOffRouteState(offRouteStateRef.current, match.distanceFromRoute);
