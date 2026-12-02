@@ -45,6 +45,17 @@ jobs:
           bash -n scripts/backup-data.sh
           bash -n scripts/verify-deployment.sh
           docker compose config --quiet
+      - name: Exercise backup archive and checksum
+        run: |
+          TEMP_DIR="$(mktemp -d)"
+          mkdir -p "$TEMP_DIR/custom-data" "$TEMP_DIR/backups"
+          printf 'backup test payload\\n' > "$TEMP_DIR/custom-data/sample.txt"
+          DATA_DIR="$TEMP_DIR/custom-data" BACKUP_DIR="$TEMP_DIR/backups" bash scripts/backup-data.sh
+          ARCHIVE="$(find "$TEMP_DIR/backups" -name '*.tar.gz' -print -quit)"
+          test -n "$ARCHIVE"
+          (cd "$TEMP_DIR/backups" && sha256sum -c "$(basename "$ARCHIVE").sha256")
+          tar -tzf "$ARCHIVE" | grep -Fx './sample.txt'
+          rm -rf "$TEMP_DIR"
       - name: Validate maintenance scripts
         run: |
           python -m py_compile scripts/cleanup-route-versions.py
