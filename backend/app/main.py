@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 APP_DIR = Path(__file__).resolve().parent
@@ -223,7 +223,7 @@ async def download_country_routes(
     west: float | None = Query(None, ge=-180, le=180),
     north: float | None = Query(None, ge=-85, le=85),
     east: float | None = Query(None, ge=-180, le=180),
-) -> dict[str, Any]:
+) -> FileResponse | JSONResponse:
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
@@ -242,8 +242,11 @@ async def download_country_routes(
             raise HTTPException(422, "Invalid route viewport bounds")
         if (north - south) * (east - west) > MAX_BBOX_AREA:
             raise HTTPException(413, "Area too large. Zoom in before loading hiking routes.")
-        return clip_route_collection(data, west, south, east, north)
-    return data
+        return JSONResponse(
+            content=clip_route_collection(data, west, south, east, north),
+            media_type="application/geo+json",
+        )
+    return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
 
 
 @app.get("/api/offline/countries/{country_code}/download")
