@@ -20,7 +20,7 @@ type RouteProperties = {
   official_source: string;
   official_verified_at: string;
 };
-type CountryPackage = { code: string; name: string; format: string; size_bytes: number; download_url: string };
+type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string };
 type DownloadState = { received: number; total: number; active: boolean };
 
 const countryNames = new Intl.DisplayNames(['hu'], { type: 'region' });
@@ -175,6 +175,7 @@ export default function App() {
       await downloadCountryPackage(
         item.code,
         item.size_bytes,
+        item.sha256 ?? '',
         item.download_url,
         (received, total) => setDownloads(current => ({ ...current, [item.code]: { received, total, active: true } })),
         controller.signal,
@@ -287,16 +288,16 @@ export default function App() {
             const local = installed.find(entry => entry.code === item.code);
             const percent = progress?.total ? Math.floor(progress.received / progress.total * 100) : local ? Math.floor(local.downloadedChunks.length / local.totalChunks * 100) : 0;
             return <div className="package-row" key={item.code}>
-              <span><b>{countryNames.of(item.code.toUpperCase()) ?? item.name}</b><small>{item.code.toUpperCase()} · {formatBytes(item.size_bytes)} · PMTiles</small>
+              <span><b>{countryNames.of(item.code.toUpperCase()) ?? item.name}</b><small>{item.code.toUpperCase()} · {formatBytes(item.size_bytes)} · PMTiles · {item.sha256 ? 'SHA-256 ellenőrzéssel' : 'Hiányzó SHA-256'}</small>
                 {(percent > 0 || progress?.active) && <span className="download-progress"><i style={{ width: percent + '%' }} /></span>}
                 {percent > 0 && <small>{percent}% letöltve</small>}
               </span>
               {progress?.active
                 ? <button className="download-link" onClick={() => downloadControllers.current[item.code]?.abort()}>Megállítás</button>
-                : <button className="download-link" onClick={() => startDownload(item)}>{percent > 0 ? 'Folytatás' : 'Letöltés'}</button>}
+                : <button className="download-link" disabled={!item.sha256} title={!item.sha256 ? 'A szerveren nincs SHA-256 ellenőrzőösszeg ehhez a csomaghoz.' : undefined} onClick={() => startDownload(item)}>{!item.sha256 ? 'Nem ellenőrzött' : percent > 0 ? 'Folytatás' : 'Letöltés'}</button>}
             </div>;
           })}
-          <p className="note">A letöltések 4 MB-os blokkokban, IndexedDB-be kerülnek. Megszakítás után a már letöltött részek megmaradnak. Az offline megjelenítés PMTiles-en keresztül, helyi Range-kérésekkel történik. A térképcsomagoknak OpenMapTiles-kompatibilis vektorcsempe-sémát kell használniuk.</p>
+          <p className="note">A letöltések 4 MB-os blokkokban, IndexedDB-be kerülnek. A telepítés előtt a teljes fájl SHA-256 ellenőrzése megtörténik; ellenőrzőösszeg nélküli csomag nem tölthető le. Megszakítás után a már letöltött részek megmaradnak. Az offline megjelenítés PMTiles-en keresztül, helyi Range-kérésekkel történik. A térképcsomagoknak OpenMapTiles-kompatibilis vektorcsempe-sémát kell használniuk.</p>
         </div>}
       </aside>}
     </section>
