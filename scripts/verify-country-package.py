@@ -45,19 +45,20 @@ def verify_digest(path: Path, sidecar: Path) -> str:
     return actual
 
 
-def validate_package(package_dir: Path, country: str) -> list[str]:
+def validate_package(package_dir: Path, country: str, routes_only: bool = False) -> list[str]:
     messages: list[str] = []
-    map_file = package_dir / f"{country}.pmtiles"
-    if not map_file.is_file() or map_file.stat().st_size < 127:
-        raise ValidationError(f"Hiányzó vagy túl kicsi PMTiles fájl: {map_file}")
-    with map_file.open("rb") as stream:
-        header = stream.read(127)
-    if header[:7] != b"PMTiles":
-        raise ValidationError(f"A fájl nem PMTiles formátumú: {map_file}")
-    if header[7] != 3:
-        raise ValidationError(f"Nem támogatott PMTiles verzió ({header[7]}): {map_file}")
-    verify_digest(map_file, package_dir / f"{country}.pmtiles.sha256")
-    messages.append(f"PMTiles v3 és SHA-256 rendben ({map_file.stat().st_size} byte)")
+    if not routes_only:
+        map_file = package_dir / f"{country}.pmtiles"
+        if not map_file.is_file() or map_file.stat().st_size < 127:
+            raise ValidationError(f"Hiányzó vagy túl kicsi PMTiles fájl: {map_file}")
+        with map_file.open("rb") as stream:
+            header = stream.read(127)
+        if header[:7] != b"PMTiles":
+            raise ValidationError(f"A fájl nem PMTiles formátumú: {map_file}")
+        if header[7] != 3:
+            raise ValidationError(f"Nem támogatott PMTiles verzió ({header[7]}): {map_file}")
+        verify_digest(map_file, package_dir / f"{country}.pmtiles.sha256")
+        messages.append(f"PMTiles v3 és SHA-256 rendben ({map_file.stat().st_size} byte)")
 
     index_file = package_dir / f"{country}.routes.index.json"
     if not index_file.exists():
@@ -72,6 +73,8 @@ def validate_package(package_dir: Path, country: str) -> list[str]:
                 raise ValidationError("A legacy útvonalcsomag nem FeatureCollection.")
             messages.append(f"Legacy GeoJSON és SHA-256 rendben ({len(payload['features'])} feature)")
         else:
+            if routes_only:
+                raise ValidationError("Az útvonalcsomag hiányzik.")
             messages.append("Útvonalcsomag nincs telepítve (csak az alaptérkép ellenőrizhető).")
         return messages
 
@@ -172,6 +175,7 @@ def main() -> int:
     parser.add_argument("package_dir", nargs="?", type=Path, default=Path("data/packages"))
     parser.add_argument("--country", default="hu", help="Kétbetűs ISO országkód (alapértelmezés: hu)")
     parser.add_argument("--self-test", action="store_true", help="Ideiglenes tesztcsomaggal ellenőrzi a validátort")
+    parser.add_argument("--routes-only", action="store_true", help="Csak az útvonalcsomagot ellenőrzi; PMTiles nem szükséges")
     args = parser.parse_args()
     if args.self_test:
         self_test()
@@ -181,7 +185,7 @@ def main() -> int:
     if not re.fullmatch(r"[a-z]{2}", country):
         parser.error("--country értéke kétbetűs ISO kód legyen.")
     try:
-        for message in validate_package(args.package_dir, country):
+        for message in validate_package(args.package_dir, country, routes_only=args.routes_only):
             print(f"OK: {message}")
     except ValidationError as exc:
         print(f"HIBA: {exc}", file=sys.stderr)
