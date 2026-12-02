@@ -30,7 +30,7 @@ Back up `data/` first, then:
 
 ```sh
 docker compose pull
-docker compose up -d --build
+docker compose up -d
 docker compose ps
 ```
 
