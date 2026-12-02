@@ -282,7 +282,7 @@ def _read_country_route_index(code: str) -> tuple[dict[str, Any], bytes]:
         raw = index_file.read_bytes()
         sidecar = index_file.with_suffix(index_file.suffix + ".sha256")
         import re
-        match = re.match(r"^([a-fA-F0-9]{64})\\s", sidecar.read_text(encoding="utf-8"))
+        match = re.match(r"^([a-fA-F0-9]{64})\s", sidecar.read_text(encoding="utf-8"))
         digest = hashlib.sha256(raw).hexdigest()
         if not match or match.group(1).lower() != digest:
             raise ValueError("Route index checksum mismatch")
