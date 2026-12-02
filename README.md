@@ -77,3 +77,10 @@ Country route packages remain a single checksum-verified source dataset on the s
 ## Spatially indexed country route packages
 
 The route package builder also creates a 1-degree spatial grid in an immutable versioned directory under `data/packages/{iso2}.routes.<build-id>.d/` and a `{iso2}.routes.index.json` manifest. The API selects only grid cells intersecting the requested viewport, reads those chunk files, deduplicates relation IDs, and clips the geometries to the viewport. The browser continues to use its bounded IndexedDB viewport cache. Set `GRID_DEGREES` when building if a different cell size is required (greater than 0 and at most 10 degrees). Legacy single-file GeoJSON packages remain supported as a fallback; regenerate a country with the updated script to enable indexed reads.
+
+
+## Browser-side spatial route cache
+
+For indexed country packages, the browser downloads the route index once and then requests only the grid chunks intersecting the visible map. The index checksum comes from the package catalogue; each chunk is verified against its SHA-256 entry before it is stored. The IndexedDB cache keeps the index and individual chunk blobs, rechecks chunk hashes on reads, and evicts least-recently-used chunks when it exceeds 120 entries or 80 MiB. A single chunk larger than 12 MiB is used for the current view but is not persisted. Removing an offline map package also removes that country's cached route index and chunks.
+
+When the network is unavailable, the browser uses its previously verified local index and chunks. A viewport may be incomplete when some of its required chunks have never been downloaded or have been evicted; the status bar reports missing chunks. Legacy single-file route packages continue to use viewport requests and the older bounded viewport cache.
