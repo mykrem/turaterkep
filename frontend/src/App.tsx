@@ -215,21 +215,32 @@ export default function App() {
       pmtilesProtocol.add(archive);
       const header = await archive.getHeader();
       let routeMessage = 'Ehhez az országhoz nincs közzétett offline útvonalcsomag.';
+      let cachedRoutePackageUsed = false;
       try {
         const catalogueResponse = await fetch('/api/offline/countries');
         if (catalogueResponse.ok) {
           const catalogue = await catalogueResponse.json() as { packages?: CountryPackage[] };
           const routePackage = catalogue.packages?.find(item => item.code === code);
           if (routePackage?.routes_sha256 && routePackage.routes_download_url) {
-            const response = await fetch(routePackage.routes_download_url, { cache: 'no-store' });
-            if (response.ok) {
-              routeDataRef.current = await saveCountryRoutes(code, routePackage.routes_sha256, await response.arrayBuffer()) as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
-              routeMessage = `${routeDataRef.current.features.length} offline útvonalszakasz betöltve.`;
+            const cachedRoutes = await getCountryRoutes(code, routePackage.routes_sha256);
+            if (cachedRoutes) {
+              routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+              cachedRoutePackageUsed = true;
+            } else {
+              const response = await fetch(routePackage.routes_download_url, { cache: 'no-store' });
+              if (response.ok) {
+                routeDataRef.current = await saveCountryRoutes(code, routePackage.routes_sha256, await response.arrayBuffer()) as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+              }
+            }
+            if (routeDataRef.current.features.length) {
+              routeMessage = cachedRoutePackageUsed
+                ? `${routeDataRef.current.features.length} naprakész offline útvonalszakasz (helyi csomag).`
+                : `${routeDataRef.current.features.length} offline útvonalszakasz letöltve és ellenőrizve.`;
             }
           }
         }
       } catch {
-        // Fall back to the previously installed country route data below.
+        // Fall back to a previously installed route package when the API is unavailable.
       }
       if (!routeDataRef.current.features.length) {
         const cachedRoutes = await getCountryRoutes(code);
