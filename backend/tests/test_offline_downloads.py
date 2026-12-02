@@ -200,9 +200,15 @@ def test_country_route_endpoint_uses_only_intersecting_spatial_chunks(tmp_path, 
             "file": filename, "west": west, "south": south, "east": east, "north": north,
             "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
         })
-    (package_dir / "hu.routes.index.json").write_text(json.dumps({
+    index_raw = json.dumps({
         "format": "tura-route-grid-v1", "chunks": chunk_records,
-    }), encoding="utf-8")
+    }).encode("utf-8")
+    index_file = package_dir / "hu.routes.index.json"
+    index_file.write_bytes(index_raw)
+    (package_dir / "hu.routes.index.json.sha256").write_text(
+        f"{hashlib.sha256(index_raw).hexdigest()}  hu.routes.index.json\\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
 
     response = TestClient(app).get(
