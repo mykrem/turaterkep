@@ -35,7 +35,7 @@ echo "Creating consistent archive from: $DATA_DIR"
 tar -C "$DATA_DIR" -czf "$TEMP_ARCHIVE" .
 gzip -t "$TEMP_ARCHIVE"
 CHECKSUM_HASH="$(sha256sum "$TEMP_ARCHIVE" | awk '{print $1}')"
-printf '%s  %s\\n' "$CHECKSUM_HASH" "$(basename "$ARCHIVE")" > "$TEMP_CHECKSUM"
+printf '%s  %s\n' "$CHECKSUM_HASH" "$(basename "$ARCHIVE")" > "$TEMP_CHECKSUM"
 mv "$TEMP_ARCHIVE" "$ARCHIVE"
 if ! mv "$TEMP_CHECKSUM" "$CHECKSUM"; then
   rm -f "$ARCHIVE"
