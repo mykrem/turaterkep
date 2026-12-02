@@ -445,7 +445,6 @@ def test_country_manifest_returns_empty_when_package_directory_is_missing(tmp_pa
 
 def test_route_index_endpoint_waits_for_exclusive_package_publication_lock(tmp_path, monkeypatch):
     import fcntl
-    import fcntl
     import hashlib
     import json
     import os
@@ -457,7 +456,7 @@ def test_route_index_endpoint_waits_for_exclusive_package_publication_lock(tmp_p
     index = json.dumps({"format": "tura-route-grid-v1", "chunks": []}).encode()
     (package_dir / "hu.routes.index.json").write_bytes(index)
     (package_dir / "hu.routes.index.json.sha256").write_text(
-        f"{hashlib.sha256(index).hexdigest()}  hu.routes.index.json\\n", encoding="utf-8"
+        f"{hashlib.sha256(index).hexdigest()}  hu.routes.index.json\n", encoding="utf-8"
     )
     lock_path = package_dir / ".route-package.lock"
     lock_path.touch()

@@ -42,7 +42,6 @@ def _package_read_lock():
     try:
         descriptor = os.open(lock_path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0))
     except FileNotFoundError:
-        # No publisher has initialized the package store yet.
         yield
         return
     try:
@@ -460,11 +459,11 @@ def download_country_route_index(country_code: str) -> Response:
 
 @app.get("/api/offline/countries/{country_code}/route-chunks/{chunk_id}")
 def download_country_route_chunk(
+    country_code: str,
+    chunk_id: str,
+    index_sha256: str | None = None,
+) -> Response:
     with _package_read_lock():
-        country_code: str,
-        chunk_id: str,
-        index_sha256: str | None = None,
-    ) -> Response:
         code = country_code.lower()
         if len(code) != 2 or not code.isalpha():
             raise HTTPException(400, "Country code must be a two-letter ISO code")
@@ -503,13 +502,13 @@ def download_country_route_chunk(
 
 @app.get("/api/offline/countries/{country_code}/routes")
 def download_country_routes(
+    country_code: str,
+    south: float | None = Query(None, ge=-85, le=85),
+    west: float | None = Query(None, ge=-180, le=180),
+    north: float | None = Query(None, ge=-85, le=85),
+    east: float | None = Query(None, ge=-180, le=180),
+) -> Any:
     with _package_read_lock():
-        country_code: str,
-        south: float | None = Query(None, ge=-85, le=85),
-        west: float | None = Query(None, ge=-180, le=180),
-        north: float | None = Query(None, ge=-85, le=85),
-        east: float | None = Query(None, ge=-180, le=180),
-    ) -> Any:
         code = country_code.lower()
         if len(code) != 2 or not code.isalpha():
             raise HTTPException(400, "Country code must be a two-letter ISO code")
