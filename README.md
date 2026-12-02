@@ -87,3 +87,5 @@ When the network is unavailable, the browser uses its previously verified local 
 
 
 Indexed viewport responses are cached as reusable viewport snapshots only when every required spatial chunk was loaded. Partial offline views are displayed with a missing-chunk count but are not stored as complete snapshots.
+
+The service worker and application use the same IndexedDB schema version for offline map archives, route-view snapshots, route indexes, and route chunks. Existing downloaded PMTiles packages are preserved during the schema upgrade.
