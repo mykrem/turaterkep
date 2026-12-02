@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl, { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import { PMTiles, Protocol } from 'pmtiles';
-import { ArrivalState, connectRouteSegments, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateArrivalState, updateOffRouteState } from './navigation';
+import { ArrivalState, connectRouteSegments, reverseRouteGeometry, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateArrivalState, updateOffRouteState } from './navigation';
 import {
   deleteOfflinePackage,
   downloadCountryPackage,
@@ -211,6 +211,7 @@ export default function App() {
   const [selectedRoute, setSelectedRoute] = useState<GeoJSON.Feature<GeoJSON.Geometry, RouteProperties> | null>(null);
   const selectedRouteRef = useRef<GeoJSON.Feature<GeoJSON.Geometry, RouteProperties> | null>(null);
   const [navigationActive, setNavigationActive] = useState(false);
+  const [navigationDirection, setNavigationDirection] = useState<'forward' | 'reverse'>('forward');
   const [navigationMatch, setNavigationMatch] = useState<RouteMatch | null>(null);
   const [navigationOffRoute, setNavigationOffRoute] = useState(false);
   const [navigationStartedAt, setNavigationStartedAt] = useState<number | null>(null);
@@ -554,6 +555,7 @@ export default function App() {
     setSelectedRoute(visibleRoute);
     setNavigationMatch(null);
     setNavigationOffRoute(false);
+    setNavigationDirection('forward');
     arrivalStateRef.current = INITIAL_ARRIVAL_STATE;
     setNavigationStartedAt(null);
     setNavigationArrivedAt(null);
@@ -637,7 +639,8 @@ export default function App() {
         mapRef.current?.easeTo({ center: [point.longitude, point.latitude], duration: 350 });
       }
       if (point.accuracy > 50) return;
-      const match = matchPositionToRoute(selectedRoute.geometry!, [point.longitude, point.latitude]);
+      const navigationGeometry = navigationDirection === 'reverse' ? reverseRouteGeometry(selectedRoute.geometry!) : selectedRoute.geometry!;
+      const match = matchPositionToRoute(navigationGeometry, [point.longitude, point.latitude]);
       if (!match) return;
       setNavigationMatch(match);
       const wasAtLoadedEndpoint = arrivalStateRef.current.arrived;
@@ -1054,6 +1057,8 @@ export default function App() {
           <b>Kiválasztott túraútvonal</b>
           {selectedRoute ? <>
             <p>{selectedRoute.properties?.name || 'Névtelen túraútvonal'}{selectedRoute.properties?.ref ? ' · ' + selectedRoute.properties.ref : ''}</p>
+            <button className="secondary-button" disabled={navigationActive} onClick={() => { setNavigationDirection(value => value === 'forward' ? 'reverse' : 'forward'); setNavigationMatch(null); arrivalStateRef.current = INITIAL_ARRIVAL_STATE; setNavigationArrivedAt(null); }}>{navigationDirection === 'forward' ? 'Irány: A → B (fordítás)' : 'Irány: B → A (fordítás)'}</button>
+            <p className="note">Az irányt te választod ki. Az A és B a betöltött geometria két végpontját jelenti, nem hivatalosan megadott túrakezdő- vagy célpontot.</p>
             {navigationMatch && <div className="track-stats">
               <strong>{(navigationMatch.remainingMeters / 1000).toFixed(2)} km</strong><span>{navigationMatch.componentCount === 1 ? 'Hátralévő geometriai távolság' : 'Hátralévő távolság ezen a szakaszon'}</span>
               <strong>{Math.round(navigationMatch.distanceFromRoute)} m</strong><span>Távolság az útvonaltól</span>
@@ -1072,7 +1077,7 @@ export default function App() {
               : <button className="primary-button" onClick={startNavigation}>Navigáció indítása</button>}
             <button className="secondary-button" onClick={() => { stopNavigation(); setSelectedRoute(null); setNavigationMatch(null); }}>Útvonal kijelölésének törlése</button>
           </> : <p>Kattints egy betöltött túraútvonalra a térképen a navigáció indításához.</p>}
-          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. A betöltött geometria utolsó pontjának közelségét három, attól legfeljebb 30 méterre és a vonaltól legfeljebb 35 méterre mért GPS-fix jelzi. Mivel a térképadat viewport szerint vágott lehet, ez nem igazolja a teljes túra végét. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat és biztos célbaérkezés-felismerést a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje és iránya nem minden esetben alkalmas erre.</p>
+          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz és a kézzel választott A→B vagy B→A irányhoz viszonyít. A betöltött geometria utolsó pontjának közelségét három, attól legfeljebb 30 méterre és a vonaltól legfeljebb 35 méterre mért GPS-fix jelzi. Mivel a térképadat viewport szerint vágott lehet, ez nem igazolja a teljes túra végét. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat és biztos célbaérkezés-felismerést a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje és iránya nem minden esetben alkalmas erre.</p>
         </div> : panel === 'track' ? <div className="panel-content">
           <b>GPS-alapú túranapló</b>
           {currentTrack ? <>
