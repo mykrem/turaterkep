@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('records GPS points offline, recovers a paused track and exports GPX', async ({ page }) => {
+test('records GPS points offline, recovers a paused track and exports GPX', async ({ page, context }) => {
   await page.addInitScript(() => {
     let nextId = 1;
     const watchers = new Map<number, PositionCallback>();
@@ -33,7 +33,9 @@ test('records GPS points offline, recovers a paused track and exports GPX', asyn
   await page.route('https://tile.openstreetmap.org/**', route => route.abort());
 
   await page.goto('/');
+  await page.evaluate(() => navigator.serviceWorker.ready);
   await page.getByRole('button', { name: /Túra rögzítése/ }).click();
+  await context.setOffline(true);
   await page.getByRole('button', { name: 'Túra rögzítésének indítása' }).click();
   await expect(page.locator('.statusbar')).toContainText('1 GPS-pont', { timeout: 15_000 });
 
@@ -42,6 +44,7 @@ test('records GPS points offline, recovers a paused track and exports GPX', asyn
   await page.getByRole('button', { name: 'Rögzítés szüneteltetése' }).click();
   await expect(page.locator('.track-stats')).toContainText('Szüneteltetve');
 
+  await context.setOffline(false);
   await page.reload();
   await page.getByRole('button', { name: /Túra rögzítése/ }).click();
   await expect(page.locator('.track-stats')).toContainText('Szüneteltetve', { timeout: 15_000 });
