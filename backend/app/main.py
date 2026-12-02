@@ -373,6 +373,7 @@ async def download_country_routes(
     _valid_viewport(south, west, north, east)
     index_file = PACKAGE_DIR / f"{code}.routes.index.json"
     if index_file.is_file():
+        _read_country_route_index(code)
         return JSONResponse(
             content=_load_indexed_route_chunks(code, south, west, north, east),
             media_type="application/geo+json",
