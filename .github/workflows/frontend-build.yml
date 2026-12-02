@@ -37,6 +37,7 @@ jobs:
       - name: Validate maintenance scripts
         run: |
           python -m py_compile scripts/cleanup-route-versions.py
+          python scripts/cleanup-route-versions.py --help
           bash -n scripts/build-country-routes.sh
       - name: Run backend tests
         working-directory: backend
