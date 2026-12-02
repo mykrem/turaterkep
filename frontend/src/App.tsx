@@ -74,7 +74,7 @@ function offlineStyle(archiveUrl: string): StyleSpecification {
 export default function App() {
   const mapNode = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const routeDataRef = useRef<GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>>({ type: 'FeatureCollection', features: [] });
+  const routeDataRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>>({ type: 'FeatureCollection', features: [] });
   const downloadControllers = useRef<Record<string, AbortController>>({});
   const [mapReady, setMapReady] = useState(false);
   const [routesVisible, setRoutesVisible] = useState(true);
@@ -224,12 +224,12 @@ export default function App() {
           if (routePackage?.routes_sha256 && routePackage.routes_download_url) {
             const cachedRoutes = await getCountryRoutes(code, routePackage.routes_sha256);
             if (cachedRoutes) {
-              routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+              routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
               cachedRoutePackageUsed = true;
             } else {
               const response = await fetch(routePackage.routes_download_url, { cache: 'no-store' });
               if (response.ok) {
-                routeDataRef.current = await saveCountryRoutes(code, routePackage.routes_sha256, await response.arrayBuffer()) as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+                routeDataRef.current = await saveCountryRoutes(code, routePackage.routes_sha256, await response.arrayBuffer()) as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
               }
             }
             if (routeDataRef.current.features.length) {
@@ -245,7 +245,7 @@ export default function App() {
       if (!routeDataRef.current.features.length) {
         const cachedRoutes = await getCountryRoutes(code);
         if (cachedRoutes) {
-          routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+          routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
           routeMessage = `${routeDataRef.current.features.length} korábban letöltött offline útvonalszakasz.`;
         }
       }
@@ -286,7 +286,7 @@ export default function App() {
     if (offlineCountry) {
       const countryRoutes = await getCountryRoutes(offlineCountry);
       if (countryRoutes) {
-        routeDataRef.current = countryRoutes as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+        routeDataRef.current = countryRoutes as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
         const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
         source?.setData(routeDataRef.current);
         setStatus(`Offline útvonalak: ${countryRoutes.features.length} szakasz`);
@@ -302,7 +302,7 @@ export default function App() {
         const detail = await response.json().catch(() => null);
         throw new Error(detail?.detail ?? 'HTTP ' + response.status);
       }
-      const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+      const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
       routeDataRef.current = data;
       let cacheSaved = true;
       try {
@@ -320,7 +320,7 @@ export default function App() {
       try {
         const cached = await getCachedRoutes(bounds);
         if (!cached) throw error;
-        routeDataRef.current = cached as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+        routeDataRef.current = cached as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
         const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
         source?.setData(routeDataRef.current);
         const officialCount = routeDataRef.current.features.filter(feature => feature.properties?.official).length;
