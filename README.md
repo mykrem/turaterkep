@@ -72,3 +72,8 @@ Hiking relation exports use one GeoJSON feature per OSM relation. Each feature s
 ## Viewport-based country route loading
 
 Country route packages remain a single checksum-verified source dataset on the server, but the browser no longer downloads and stores the entire country GeoJSON when opening an offline map. Instead it requests the current map viewport from the country route endpoint. The API clips route line segments to the requested bounds and returns only visible geometry; successful viewport responses use the existing bounded IndexedDB route-view cache. Previously visited areas can therefore be reopened without a network connection. The country route endpoint still supports a full response when no viewport parameters are supplied for compatibility and maintenance.
+
+
+## Spatially indexed country route packages
+
+The route package builder also creates a 1-degree spatial grid under `data/packages/{iso2}.routes.d/` and a `{iso2}.routes.index.json` manifest. The API selects only grid cells intersecting the requested viewport, reads those chunk files, deduplicates relation IDs, and clips the geometries to the viewport. The browser continues to use its bounded IndexedDB viewport cache. Set `GRID_DEGREES` when building if a different cell size is required (greater than 0 and at most 10 degrees). Legacy single-file GeoJSON packages remain supported as a fallback; regenerate a country with the updated script to enable indexed reads.
