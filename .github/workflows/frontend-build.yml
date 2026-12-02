@@ -40,6 +40,11 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: pip install -r requirements-dev.txt
+      - name: Validate deployment configuration
+        run: |
+          bash -n scripts/backup-data.sh
+          bash -n scripts/verify-deployment.sh
+          docker compose config --quiet
       - name: Validate maintenance scripts
         run: |
           python -m py_compile scripts/cleanup-route-versions.py
