@@ -98,24 +98,43 @@ The SHA-256 digest of the active route index is also its immutable package versi
 
 ## Route package version retention
 
-Immutable route chunk directories are retained so browsers with an older index can finish in-flight requests after a package update. To inspect cleanup candidates, run this on the host that stores `data/packages`:
+Immutable route chunk directories are retained so browsers with an older index can finish in-flight requests after a package update. The maintenance utility coordinates with the route builder through the shared `.route-package.lock`; neither operation can delete or publish version directories while the other is running.
+
+Run a dry-run report on the host that stores `data/packages`:
 
 ```sh
 python3 scripts/cleanup-route-versions.py
 ```
 
-The command is a dry run by default. It always protects the active index directory, keeps at least the two newest version directories per country, and does not remove directories younger than seven days. Review the report before deleting anything. To apply the same policy:
+Default retention policy, evaluated independently for each country:
+
+- Always protect the active index directory.
+- Keep at least the two newest version directories.
+- Never delete a version younger than seven days.
+- Enforce a maximum of four retained versions and an 8 GiB per-country version-directory budget where eligible old versions exist.
+- If protected versions alone exceed a limit, report the overage instead of violating the safety rules.
+
+The command never deletes by default. Review the report, then explicitly apply it:
 
 ```sh
 python3 scripts/cleanup-route-versions.py --apply
 ```
 
-You can inspect one country or adjust the retention policy:
+Tune the policy with `--keep`, `--max-versions`, `--max-country-bytes` (bytes; zero disables the size limit), and `--min-age-hours`. For example:
 
 ```sh
-python3 scripts/cleanup-route-versions.py --country hu
-python3 scripts/cleanup-route-versions.py --keep 3 --min-age-hours 336
-python3 scripts/cleanup-route-versions.py --country hu --keep 2 --min-age-hours 168 --apply
+python3 scripts/cleanup-route-versions.py --country hu --keep 2 --max-versions 4 --max-country-bytes 8589934592 --min-age-hours 168
 ```
 
-The cleanup is deliberately not scheduled automatically. Run it manually after confirming that the package directory is healthy; this avoids deleting versions unexpectedly while deployments or long-running client requests are active.
+### Optional weekly systemd maintenance
+
+An opt-in weekly service and timer are provided in `scripts/systemd/`. Before enabling them, edit the service's `User`, `Group`, and paths to match the account and checkout that own `data/packages`. Run the route builder and cleanup under the same account so they can share the lock file. Then install and enable:
+
+```sh
+sudo cp scripts/systemd/turaterkep-route-cleanup.service /etc/systemd/system/
+sudo cp scripts/systemd/turaterkep-route-cleanup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now turaterkep-route-cleanup.timer
+```
+
+The timer runs weekly on Sunday around 04:30 with a randomized delay. Check its next run and logs with `systemctl list-timers` and `journalctl -u turaterkep-route-cleanup.service`. Scheduling is opt-in; no timer is enabled automatically by deployment.
