@@ -39,3 +39,20 @@ The Compose deployment bind-mounts the host `./data` directory at `/data` in the
 Planetiler's built-in OpenMapTiles profile is intended to match the layer names currently used by the offline MapLibre style. Validate each generated archive in a test deployment before distributing it. Keep OpenStreetMap attribution visible and comply with the ODbL and the data provider's terms.
 
 The script does not cryptographically sign the checksum: SHA-256 detects corruption and mismatched files, but it does not prove who published the archive.
+
+
+## Build offline hiking routes
+
+Country hiking routes are packaged separately as GeoJSON. The builder queries the Overpass country area for `route=hiking` relations and writes `{iso2}.routes.geojson` plus a SHA-256 sidecar into the same package directory as the PMTiles map.
+
+```sh
+bash scripts/build-country-routes.sh hu HU
+bash scripts/build-country-routes.sh at AT
+bash scripts/build-country-routes.sh sk SK
+```
+
+The first argument is the lowercase ISO-2 filename code; the second is the uppercase ISO 3166-1 alpha-2 tag used by Overpass. Set `OVERPASS_URL` to use another compatible instance. Large countries may return large responses or hit public-instance limits; run the job on a workstation/server and respect the selected instance's usage policy.
+
+The API advertises route data only when its checksum sidecar is valid. The browser verifies the downloaded original bytes before storing the GeoJSON in IndexedDB. Opening a downloaded offline map loads its country route package when available. This is separate from the smaller viewport cache used for arbitrary online map views.
+
+The generator deliberately sets `official=false` for every relation. An OSM hiking relation is not proof of official status; official routes remain controlled by the separately curated registry and are not automatically certified by this package generator.
