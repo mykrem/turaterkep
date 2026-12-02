@@ -161,7 +161,7 @@ test('offline country map recovers from a stale route index and loads the new ch
         chunkSize: 4 * 1024 * 1024, totalChunks: 1, downloadedChunks: [0],
         completed: true, updatedAt: Date.now(),
       });
-      tx.objectStore('chunks').put({ code: 'hu', index: 0, data: new Blob([archiveBytes]) });
+      tx.objectStore('chunks').put({ code: 'hu', index: 0, data: new Blob([new Uint8Array(archiveBytes)]) });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
