@@ -87,14 +87,17 @@ async function verifyPackage(meta: OfflinePackageMeta): Promise<boolean> {
 export async function saveCountryRoutes(
   code: string,
   expectedSha256: string,
-  data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>,
-): Promise<void> {
-  const digest = toHex(sha256(new TextEncoder().encode(JSON.stringify(data))));
+  raw: ArrayBuffer,
+): Promise<GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>> {
+  const digest = toHex(sha256(new Uint8Array(raw)));
   if (digest !== expectedSha256.toLowerCase()) throw new Error('Az offline útvonalcsomag SHA-256 ellenőrzése sikertelen.');
-  const byteLength = new Blob([JSON.stringify(data)]).size;
+  const data = JSON.parse(new TextDecoder().decode(raw)) as GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>;
+  if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('Az offline útvonalcsomag GeoJSON formátuma érvénytelen.');
+  const byteLength = raw.byteLength;
   await transaction('country-routes', 'readwrite', tx => tx.objectStore('country-routes').put({
     code, sha256: digest, data, savedAt: Date.now(), byteLength,
   } satisfies CountryRouteEntry));
+  return data;
 }
 
 export async function getCountryRoutes(
@@ -103,9 +106,8 @@ export async function getCountryRoutes(
   const entry = await transaction<CountryRouteEntry | undefined>(
     'country-routes', 'readonly', tx => tx.objectStore('country-routes').get(code),
   );
-  if (!entry) return null;
-  const digest = toHex(sha256(new TextEncoder().encode(JSON.stringify(entry.data))));
-  return digest === entry.sha256 ? entry.data : null;
+  if (!entry || entry.data.type !== 'FeatureCollection' || !Array.isArray(entry.data.features)) return null;
+  return entry.data;
 }
 
 export async function listOfflinePackages(): Promise<OfflinePackageMeta[]> {
