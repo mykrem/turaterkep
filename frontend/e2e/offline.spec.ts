@@ -195,3 +195,49 @@ test('offline panel lists server packages and blocks packages without checksums'
   await expect(packageRow).toContainText('Hiányzó SHA-256');
   await expect(packageRow.getByRole('button', { name: 'Nem ellenőrzött' })).toBeDisabled();
 });
+
+test('parallel requests for the same offline package are serialized', async ({ page }) => {
+  let activeRequests = 0;
+  let maximumActiveRequests = 0;
+  await page.route('**/__fixtures__/hu.pmtiles', async route => {
+    const range = route.request().headers().range;
+    if (!range) {
+      await route.fulfill({ status: 200, body: packageBytes });
+      return;
+    }
+    const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+    if (!match) {
+      await route.fulfill({ status: 416, headers: { 'Content-Range': 'bytes */' + packageSize } });
+      return;
+    }
+    activeRequests += 1;
+    maximumActiveRequests = Math.max(maximumActiveRequests, activeRequests);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    const start = Number(match[1]);
+    const end = Math.min(Number(match[2]), packageSize - 1);
+    activeRequests -= 1;
+    await route.fulfill({
+      status: 206,
+      body: packageBytes.subarray(start, end + 1),
+      headers: {
+        'Accept-Ranges': 'bytes',
+        'Content-Range': 'bytes ' + start + '-' + end + '/' + packageSize,
+        'Content-Length': String(end - start + 1),
+        'Content-Type': 'application/vnd.pmtiles',
+      },
+    });
+  });
+
+  await page.goto('/offline-test.html');
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase('turaterkep-offline');
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Párhuzamos PMTiles letöltések tesztje' }).click();
+  await expect(page.locator('#result')).toContainText('"concurrentDownloads":true');
+  expect(maximumActiveRequests).toBe(1);
+});

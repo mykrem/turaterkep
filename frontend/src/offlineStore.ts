@@ -82,6 +82,26 @@ const MAX_ROUTE_INDEX_BYTES = 5 * 1024 * 1024;
 const MAX_ROUTE_CHUNK_ENTRIES = 120;
 const MAX_ROUTE_CHUNK_BYTES = 80 * 1024 * 1024;
 const MAX_SINGLE_ROUTE_CHUNK_BYTES = 12 * 1024 * 1024;
+const countryDownloadFallbackLocks = new Map<string, Promise<void>>();
+
+async function withCountryDownloadLock<T>(code: string, action: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request('turaterkep:offline-download:' + code, action);
+  }
+
+  const previous = countryDownloadFallbackLocks.get(code) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  countryDownloadFallbackLocks.set(code, current);
+  await previous;
+  try {
+    return await action();
+  } finally {
+    release();
+    if (countryDownloadFallbackLocks.get(code) === current) countryDownloadFallbackLocks.delete(code);
+  }
+}
+
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -506,7 +526,7 @@ export async function getCachedRouteChunk(
   }
 }
 
-export async function downloadCountryPackage(
+async function downloadCountryPackageUnlocked(
   code: string,
   sizeBytes: number,
   expectedSha256: string,
@@ -582,6 +602,19 @@ export async function downloadCountryPackage(
   meta.completed = true;
   meta.updatedAt = Date.now();
   await transaction('packages', 'readwrite', tx => tx.objectStore('packages').put(meta));
+}
+
+export async function downloadCountryPackage(
+  code: string,
+  sizeBytes: number,
+  expectedSha256: string,
+  downloadUrl: string,
+  onProgress: (received: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  return withCountryDownloadLock(code, () =>
+    downloadCountryPackageUnlocked(code, sizeBytes, expectedSha256, downloadUrl, onProgress, signal),
+  );
 }
 
 export async function deleteOfflinePackage(code: string): Promise<void> {

@@ -96,6 +96,19 @@ async function preparePackage() {
   }
 }
 
+
+async function prepareConcurrentPackage() {
+  const fixture = await fetch('/__fixtures__/hu.pmtiles');
+  if (!fixture.ok) throw new Error('A teszt PMTiles fixture nem érhető el.');
+  const bytes = await fixture.arrayBuffer();
+  const checksum = await digest(bytes);
+  const download = (signal: AbortSignal) => downloadCountryPackage(
+    'hu', bytes.byteLength, checksum, '/__fixtures__/hu.pmtiles', () => undefined, signal,
+  );
+  await Promise.all([download(new AbortController().signal), download(new AbortController().signal)]);
+  setResult({ concurrentDownloads: true, packageSize: bytes.byteLength });
+}
+
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) throw new Error('A böngésző nem támogatja a service workert.');
   await navigator.serviceWorker.register('/sw.js');
@@ -106,5 +119,6 @@ async function registerServiceWorker() {
 document.querySelector('#prepare-routes')!.addEventListener('click', () => void prepareRoutes().catch(error => setResult({ error: String(error) })));
 document.querySelector('#verify-routes')!.addEventListener('click', () => void verifyRoutes().catch(error => setResult({ error: String(error) })));
 document.querySelector('#prepare-package')!.addEventListener('click', () => void preparePackage().catch(error => setResult({ error: String(error) })));
+document.querySelector('#concurrent-package')!.addEventListener('click', () => void prepareConcurrentPackage().catch(error => setResult({ error: String(error) })));
 document.querySelector('#register-sw')!.addEventListener('click', () => void registerServiceWorker().catch(error => setResult({ error: String(error) })));
 document.querySelector('#delete-package')!.addEventListener('click', () => void deleteOfflinePackage('hu').then(() => setResult({ deleted: true })).catch(error => setResult({ error: String(error) })));
