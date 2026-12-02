@@ -328,8 +328,23 @@ export async function getCachedRouteChunk(
   } catch {
     // The local chunk is still valid when the recency write fails.
   }
-  const parsed: unknown = JSON.parse(await entry.data.text());
-  return isFeatureCollection(parsed) ? parsed : null;
+  const raw = await entry.data.arrayBuffer();
+  if (raw.byteLength !== entry.byteLength || toHex(sha256(new Uint8Array(raw))) !== expectedSha256.toLowerCase()) {
+    try {
+      await transaction('route-chunks', 'readwrite', tx =>
+        tx.objectStore('route-chunks').delete([countryCode, chunkId, expectedSha256.toLowerCase()]),
+      );
+    } catch {
+      // A stale or corrupted entry is ignored even if deletion is temporarily unavailable.
+    }
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(raw));
+    return isFeatureCollection(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function downloadCountryPackage(
