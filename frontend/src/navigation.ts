@@ -40,6 +40,27 @@ export function connectRouteSegments(
   const remaining = input
     .filter(line => line.length >= 2)
     .map(line => line.map(point => [point[0], point[1]] as Coordinate));
+  // Count endpoint incidence before stitching. A node with three or more
+  // incident ways is a junction; joining through it would invent a route order.
+  const endpoints = remaining.flatMap((line, lineIndex) => [
+    { lineIndex, end: 'head' as const, point: line[0] },
+    { lineIndex, end: 'tail' as const, point: line[line.length - 1] },
+  ]);
+  const endpointGroups: { point: Coordinate; members: typeof endpoints }[] = [];
+  for (const endpoint of endpoints) {
+    let group = endpointGroups.find(candidate => distance(candidate.point, endpoint.point) <= maxGapMeters);
+    if (!group) {
+      group = { point: endpoint.point, members: [] };
+      endpointGroups.push(group);
+    }
+    group.members.push(endpoint);
+  }
+  const branchEndpoints = new Set<string>();
+  for (const group of endpointGroups) {
+    if (group.members.length > 2) {
+      for (const member of group.members) branchEndpoints.add(member.lineIndex + ':' + member.end);
+    }
+  }
   const chains: Coordinate[][] = [];
 
   while (remaining.length > 0) {
@@ -50,11 +71,15 @@ export function connectRouteSegments(
       const candidates: { index: number; side: 'head' | 'tail'; reverse: boolean; gap: number }[] = [];
       for (let index = 0; index < remaining.length; index += 1) {
         const candidate = remaining[index];
+        const candidateHeadIsBranch = branchEndpoints.has(index + ':head');
+        const candidateTailIsBranch = branchEndpoints.has(index + ':tail');
+        const chainHeadIsBranch = branchEndpoints.has((input.length - remaining.length - 1) + ':head');
+        const chainTailIsBranch = branchEndpoints.has((input.length - remaining.length - 1) + ':tail');
         const distances = [
-          { side: 'tail' as const, reverse: false, gap: distance(chain[chain.length - 1], candidate[0]) },
-          { side: 'tail' as const, reverse: true, gap: distance(chain[chain.length - 1], candidate[candidate.length - 1]) },
-          { side: 'head' as const, reverse: false, gap: distance(chain[0], candidate[candidate.length - 1]) },
-          { side: 'head' as const, reverse: true, gap: distance(chain[0], candidate[0]) },
+          ...(!chainTailIsBranch && !candidateHeadIsBranch ? [{ side: 'tail' as const, reverse: false, gap: distance(chain[chain.length - 1], candidate[0]) }] : []),
+          ...(!chainTailIsBranch && !candidateTailIsBranch ? [{ side: 'tail' as const, reverse: true, gap: distance(chain[chain.length - 1], candidate[candidate.length - 1]) }] : []),
+          ...(!chainHeadIsBranch && !candidateTailIsBranch ? [{ side: 'head' as const, reverse: false, gap: distance(chain[0], candidate[candidate.length - 1]) }] : []),
+          ...(!chainHeadIsBranch && !candidateHeadIsBranch ? [{ side: 'head' as const, reverse: true, gap: distance(chain[0], candidate[0]) }] : []),
         ];
         for (const option of distances) {
           if (option.gap <= maxGapMeters) candidates.push({ index, ...option });
