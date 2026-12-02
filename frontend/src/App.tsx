@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl, { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import { PMTiles, Protocol } from 'pmtiles';
-import { INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateOffRouteState } from './navigation';
+import { ArrivalState, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateArrivalState, updateOffRouteState } from './navigation';
 import {
   deleteOfflinePackage,
   downloadCountryPackage,
@@ -181,6 +181,7 @@ export default function App() {
   const geolocationWatchRef = useRef<number | null>(null);
   const navigationWatchRef = useRef<number | null>(null);
   const offRouteStateRef = useRef<OffRouteState>(INITIAL_OFF_ROUTE_STATE);
+  const arrivalStateRef = useRef<ArrivalState>(INITIAL_ARRIVAL_STATE);
   const followLocationRef = useRef(true);
   const trackPointsRef = useRef<TrackPoint[]>([]);
   const lastTrackPointRef = useRef<TrackPoint | null>(null);
@@ -211,6 +212,8 @@ export default function App() {
   const [navigationActive, setNavigationActive] = useState(false);
   const [navigationMatch, setNavigationMatch] = useState<RouteMatch | null>(null);
   const [navigationOffRoute, setNavigationOffRoute] = useState(false);
+  const [navigationStartedAt, setNavigationStartedAt] = useState<number | null>(null);
+  const [navigationArrivedAt, setNavigationArrivedAt] = useState<number | null>(null);
   const [followLocation, setFollowLocation] = useState(true);
   followLocationRef.current = followLocation;
   selectedRouteRef.current = selectedRoute;
@@ -544,6 +547,9 @@ export default function App() {
     setSelectedRoute(route);
     setNavigationMatch(null);
     setNavigationOffRoute(false);
+    arrivalStateRef.current = INITIAL_ARRIVAL_STATE;
+    setNavigationStartedAt(null);
+    setNavigationArrivedAt(null);
     setPanel('navigation');
     setStatus('Kiválasztott útvonal: ' + (route.properties?.name || 'Névtelen túraútvonal'));
   }
@@ -561,6 +567,7 @@ export default function App() {
     setNavigationActive(false);
     setNavigationOffRoute(false);
     offRouteStateRef.current = INITIAL_OFF_ROUTE_STATE;
+    arrivalStateRef.current = INITIAL_ARRIVAL_STATE;
   }
 
   function startNavigation() {
@@ -576,6 +583,9 @@ export default function App() {
     offRouteStateRef.current = INITIAL_OFF_ROUTE_STATE;
     setNavigationMatch(null);
     setNavigationOffRoute(false);
+    arrivalStateRef.current = INITIAL_ARRIVAL_STATE;
+    setNavigationStartedAt(Date.now());
+    setNavigationArrivedAt(null);
     setNavigationActive(true);
     navigationWatchRef.current = navigator.geolocation.watchPosition(position => {
       const point: TrackPoint = {
@@ -594,6 +604,21 @@ export default function App() {
       const match = matchPositionToRoute(selectedRoute.geometry!, [point.longitude, point.latitude]);
       if (!match) return;
       setNavigationMatch(match);
+      arrivalStateRef.current = updateArrivalState(
+        arrivalStateRef.current,
+        match.remainingMeters,
+        match.distanceFromRoute,
+      );
+      if (arrivalStateRef.current.arrived) {
+        if (navigationWatchRef.current !== null) {
+          navigator.geolocation.clearWatch(navigationWatchRef.current);
+          navigationWatchRef.current = null;
+        }
+        setNavigationActive(false);
+        setNavigationArrivedAt(Date.now());
+        setStatus('Megérkeztél a túraútvonal végére. A navigáció összegzése elérhető.');
+        return;
+      }
       offRouteStateRef.current = updateOffRouteState(offRouteStateRef.current, match.distanceFromRoute);
       const isOffRoute = offRouteStateRef.current.isOffRoute;
       setNavigationOffRoute(isOffRoute);
@@ -990,6 +1015,11 @@ export default function App() {
               <strong>{Math.round(navigationMatch.distanceFromRoute)} m</strong><span>Távolság az útvonaltól</span>
               <span>{Math.round(navigationMatch.progressMeters / Math.max(1, navigationMatch.totalMeters) * 100)}% teljesítve</span>
             </div>}
+            {navigationArrivedAt !== null && <div className="navigation-arrival">
+              <b>Megérkeztél!</b>
+              <span>Navigációs idő: {Math.max(0, Math.round((navigationArrivedAt - (navigationStartedAt ?? navigationArrivedAt)) / 60000))} perc</span>
+              <span>Teljesített útvonal: {((navigationMatch?.progressMeters ?? 0) / 1000).toFixed(2)} km</span>
+            </div>}
             {navigationOffRoute && <p className="navigation-warning">Eltértél a kijelölt útvonaltól. Ellenőrizd a térképet!</p>}
             {navigationActive && <button className="secondary-button" onClick={() => setFollowLocation(value => !value)}>{followLocation ? 'GPS-követés kikapcsolása' : 'GPS-követés bekapcsolása'}</button>}
             {navigationActive
@@ -997,7 +1027,7 @@ export default function App() {
               : <button className="primary-button" onClick={startNavigation}>Navigáció indítása</button>}
             <button className="secondary-button" onClick={() => { stopNavigation(); setSelectedRoute(null); setNavigationMatch(null); }}>Útvonal kijelölésének törlése</button>
           </> : <p>Kattints egy betöltött túraútvonalra a térképen a navigáció indításához.</p>}
-          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje nem minden esetben alkalmas erre.</p>
+          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. A célba érkezést három, az útvonal végétől legfeljebb 30 méterre és az útvonaltól legfeljebb 35 méterre mért GPS-fix erősíti meg. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje nem minden esetben alkalmas erre.</p>
         </div> : panel === 'track' ? <div className="panel-content">
           <b>GPS-alapú túranapló</b>
           {currentTrack ? <>
