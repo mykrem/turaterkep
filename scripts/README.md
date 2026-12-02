@@ -56,3 +56,6 @@ The first argument is the lowercase ISO-2 filename code; the second is the upper
 The API advertises route data only when its checksum sidecar is valid. The browser verifies the downloaded original bytes before storing the GeoJSON in IndexedDB. Opening a downloaded offline map loads its country route package when available. This is separate from the smaller viewport cache used for arbitrary online map views.
 
 The generator deliberately sets `official=false` for every relation. An OSM hiking relation is not proof of official status; official routes remain controlled by the separately curated registry and are not automatically certified by this package generator.
+
+
+The route exporter creates one GeoJSON feature per OSM relation and combines its valid member-way geometries into a `MultiLineString`. Relation properties are stored once per route rather than duplicated on every way segment.
