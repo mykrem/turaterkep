@@ -7,6 +7,12 @@ import {
   listOfflinePackages,
   getCachedRoutes,
   saveRouteCache,
+  getCachedRouteIndex,
+  saveRouteIndex,
+  getCachedRouteChunk,
+  saveRouteChunk,
+  CountryRouteIndex,
+  RouteChunkDescriptor,
   OfflinePackageMeta,
 } from './offlineStore';
 
@@ -22,7 +28,7 @@ type RouteProperties = {
   official_source: string;
   official_verified_at: string;
 };
-type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string; routes_size_bytes: number | null; routes_sha256: string | null; routes_download_url: string | null };
+type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string; routes_size_bytes: number | null; routes_sha256: string | null; routes_download_url: string | null; routes_indexed?: boolean };
 type DownloadState = { received: number; total: number; active: boolean };
 
 const countryNames = new Intl.DisplayNames(['hu'], { type: 'region' });
@@ -30,6 +36,94 @@ const pmtilesProtocol = new Protocol();
 const formatBytes = (bytes: number) => bytes >= 1024 ** 3
   ? (bytes / 1024 ** 3).toFixed(1) + ' GB'
   : (bytes / 1024 ** 2).toFixed(0) + ' MB';
+
+type RouteBounds = { south: number; west: number; north: number; east: number };
+
+function clipRouteLine(coordinates: number[][], bounds: RouteBounds): number[][][] {
+  const parts: number[][][] = [];
+  let current: number[][] = [];
+  for (let index = 0; index < coordinates.length - 1; index += 1) {
+    const first = coordinates[index];
+    const second = coordinates[index + 1];
+    const x0 = first[0], y0 = first[1];
+    const x1 = second[0], y1 = second[1];
+    const dx = x1 - x0, dy = y1 - y0;
+    let lower = 0, upper = 1;
+    for (const [p, q] of [
+      [-dx, x0 - bounds.west],
+      [dx, bounds.east - x0],
+      [-dy, y0 - bounds.south],
+      [dy, bounds.north - y0],
+    ]) {
+      if (p === 0) {
+        if (q < 0) { lower = 1; upper = 0; break; }
+        continue;
+      }
+      const ratio = q / p;
+      if (p < 0) lower = Math.max(lower, ratio);
+      else upper = Math.min(upper, ratio);
+      if (lower > upper) break;
+    }
+    if (lower > upper) {
+      if (current.length >= 2) parts.push(current);
+      current = [];
+      continue;
+    }
+    const start = [x0 + lower * dx, y0 + lower * dy];
+    const end = [x0 + upper * dx, y0 + upper * dy];
+    if (current.length > 0 && (current[current.length - 1][0] !== start[0] || current[current.length - 1][1] !== start[1])) {
+      if (current.length >= 2) parts.push(current);
+      current = [];
+    }
+    if (current.length === 0) current.push(start);
+    if (current[current.length - 1][0] !== end[0] || current[current.length - 1][1] !== end[1]) current.push(end);
+  }
+  if (current.length >= 2) parts.push(current);
+  return parts;
+}
+
+function clipRouteFeatures(
+  features: GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>[],
+  bounds: RouteBounds,
+): GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties> {
+  const byId = new Map<string, GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>>();
+  for (const feature of features) {
+    const geometry = feature.geometry;
+    if (!geometry) continue;
+    const lines: number[][][] = geometry.type === 'MultiLineString'
+      ? geometry.coordinates as number[][][]
+      : geometry.type === 'LineString'
+        ? [geometry.coordinates as number[][]]
+        : [];
+    const clipped = lines.flatMap(line => clipRouteLine(line, bounds));
+    if (clipped.length === 0) continue;
+    const id = String(feature.id ?? feature.properties?.relation_id ?? '');
+    if (!id) continue;
+    byId.set(id, {
+      ...feature,
+      geometry: { type: 'MultiLineString', coordinates: clipped } as GeoJSON.MultiLineString,
+    });
+  }
+  return { type: 'FeatureCollection', features: [...byId.values()] };
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
 
 const onlineStyle: StyleSpecification = {
   version: 8,
@@ -80,6 +174,7 @@ export default function App() {
   const routeLoadEnabledRef = useRef(false);
   const offlineCountryRef = useRef<string | null>(null);
   const mapReadyRef = useRef(false);
+  const routeCatalogRef = useRef<{ fetchedAt: number; packages: CountryPackage[] } | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [routesVisible, setRoutesVisible] = useState(true);
   const [officialVisible, setOfficialVisible] = useState(true);
@@ -298,8 +393,100 @@ export default function App() {
 
     try {
       if (country) {
-        setStatus('Az ország útvonalainak lekérése a látható térképterülethez…');
+        setStatus('Offline útvonal-chunkok ellenőrzése…');
         try {
+          let packageInfo: CountryPackage | undefined;
+          const catalogCache = routeCatalogRef.current;
+          if (catalogCache && Date.now() - catalogCache.fetchedAt < 60_000) {
+            packageInfo = catalogCache.packages.find(item => item.code === country);
+          } else {
+            const catalogResponse = await fetch('/api/offline/countries', { signal: controller.signal });
+            if (catalogResponse.ok) {
+              const catalogData = await catalogResponse.json() as { packages?: CountryPackage[] };
+              const catalogPackages = catalogData.packages ?? [];
+              routeCatalogRef.current = { fetchedAt: Date.now(), packages: catalogPackages };
+              packageInfo = catalogPackages.find(item => item.code === country);
+            }
+          }
+          if (!isCurrent()) return;
+
+          let routeIndex: CountryRouteIndex | null = null;
+          if (packageInfo?.routes_indexed && packageInfo.routes_sha256) {
+            const cachedIndex = await getCachedRouteIndex(country, packageInfo.routes_sha256);
+            if (cachedIndex) {
+              routeIndex = cachedIndex.index;
+            } else {
+              const indexResponse = await fetch(`/api/offline/countries/${country}/route-index`, {
+                signal: controller.signal,
+                cache: 'no-store',
+              });
+              if (!indexResponse.ok) throw new Error('HTTP ' + indexResponse.status);
+              const responseDigest = indexResponse.headers.get('X-Content-SHA256');
+              if (responseDigest && responseDigest.toLowerCase() !== packageInfo.routes_sha256.toLowerCase()) {
+                throw new Error('Az útvonal-index eltér a katalógusban megadott verziótól.');
+              }
+              routeIndex = await saveRouteIndex(country, packageInfo.routes_sha256, await indexResponse.arrayBuffer());
+            }
+          } else if (!packageInfo) {
+            // No network catalogue: try the last locally verified index for offline use.
+            routeIndex = (await getCachedRouteIndex(country))?.index ?? null;
+          }
+
+          if (routeIndex) {
+            const selectedChunks = routeIndex.chunks.filter(chunk =>
+              chunk.west < bounds.east && chunk.east > bounds.west &&
+              chunk.south < bounds.north && chunk.north > bounds.south,
+            );
+            let cacheHits = 0;
+            let networkHits = 0;
+            const loadedCollections = await mapWithConcurrency(selectedChunks, 4, async (chunk: RouteChunkDescriptor) => {
+              const cachedChunk = await getCachedRouteChunk(country, chunk.id, chunk.sha256);
+              if (cachedChunk) {
+                cacheHits += 1;
+                return cachedChunk;
+              }
+              if (!isCurrent()) return null;
+              try {
+                const chunkResponse = await fetch(
+                  `/api/offline/countries/${country}/route-chunks/${encodeURIComponent(chunk.id)}`,
+                  { signal: controller.signal, cache: 'no-store' },
+                );
+                if (!chunkResponse.ok) throw new Error('HTTP ' + chunkResponse.status);
+                const raw = await chunkResponse.arrayBuffer();
+                const responseDigest = chunkResponse.headers.get('X-Content-SHA256');
+                if (responseDigest && responseDigest.toLowerCase() !== chunk.sha256.toLowerCase()) {
+                  throw new Error('A chunk ellenőrzőösszege eltér az indexben megadott értéktől.');
+                }
+                const data = await saveRouteChunk(country, chunk.id, chunk.sha256, raw);
+                networkHits += 1;
+                return data;
+              } catch (error) {
+                if (controller.signal.aborted) throw error;
+                return null;
+              }
+            });
+            if (!isCurrent()) return;
+            const features = loadedCollections.flatMap(collection => collection?.features ?? []) as GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>[];
+            const data = clipRouteFeatures(features, bounds);
+            routeDataRef.current = data;
+            let viewCacheSaved = true;
+            try {
+              await saveRouteCache(bounds, data);
+            } catch {
+              viewCacheSaved = false;
+            }
+            if (!isCurrent()) return;
+            const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
+            source?.setData(data);
+            const missing = selectedChunks.length - cacheHits - networkHits;
+            const cacheLabel = `${cacheHits} helyi / ${networkHits} hálózati chunk`;
+            setStatus(missing === 0
+              ? `Országos útvonalak: ${data.features.length} útvonal • ${cacheLabel}${viewCacheSaved ? ' • nézet mentve' : ''}`
+              : `Részleges offline útvonalnézet: ${data.features.length} útvonal • ${missing} chunk hiányzik`);
+            return;
+          }
+
+          // Older country packages without a spatial index keep using the legacy viewport endpoint.
           const response = await fetch(`/api/offline/countries/${country}/routes?${params.toString()}`, {
             signal: controller.signal,
           });
@@ -327,7 +514,7 @@ export default function App() {
             source?.setData(routeDataRef.current);
             setStatus(`Mentett offline útvonalnézet: ${cached.features.length} útvonal`);
           } else {
-            setStatus('Ehhez a térképterülethez nincs mentett útvonaladat. Internetkapcsolattal töltsd be először ezt a nézetet.');
+            setStatus('Ehhez a térképterülethez nincs elérhető útvonaladat. Az új chunkok először internetkapcsolattal tölthetők le.');
           }
         }
         return;
