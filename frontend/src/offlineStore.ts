@@ -49,7 +49,7 @@ export type CountryRouteIndex = {
   chunks: RouteChunkDescriptor[];
 };
 
-type RouteIndexEntry = { code: string; sha256: string; index: CountryRouteIndex; savedAt: number; byteLength: number };
+type RouteIndexEntry = { code: string; sha256: string; data: Blob; savedAt: number; byteLength: number };
 type RouteChunkEntry = { countryCode: string; chunkId: string; sha256: string; data: Blob; savedAt: number; byteLength: number };
 
 const DB_NAME = 'turaterkep-offline';
@@ -215,7 +215,6 @@ export async function saveRouteIndex(
   if (digest !== expectedSha256.toLowerCase()) {
     throw new Error('Az útvonal-index SHA-256 ellenőrzése sikertelen.');
   }
-  if (raw.byteLength > MAX_ROUTE_INDEX_BYTES) throw new Error('Az útvonal-index túl nagy a helyi tároláshoz.');
   const index = JSON.parse(new TextDecoder().decode(raw)) as CountryRouteIndex;
   if (index.format !== 'tura-route-grid-v1' || !Array.isArray(index.chunks)) {
     throw new Error('Az útvonal-index formátuma érvénytelen.');
@@ -230,9 +229,12 @@ export async function saveRouteIndex(
       throw new Error('Az útvonal-index érvénytelen chunk-bejegyzést tartalmaz.');
     }
   }
-  await transaction('route-indexes', 'readwrite', tx => tx.objectStore('route-indexes').put({
-    code, sha256: digest, index, savedAt: Date.now(), byteLength: raw.byteLength,
-  } satisfies RouteIndexEntry));
+  if (raw.byteLength <= MAX_ROUTE_INDEX_BYTES) {
+    await transaction('route-indexes', 'readwrite', tx => tx.objectStore('route-indexes').put({
+      code, sha256: digest, data: new Blob([raw], { type: 'application/json' }),
+      savedAt: Date.now(), byteLength: raw.byteLength,
+    } satisfies RouteIndexEntry));
+  }
   return index;
 }
 
@@ -243,8 +245,23 @@ export async function getCachedRouteIndex(
   const entry = await transaction<RouteIndexEntry | undefined>(
     'route-indexes', 'readonly', tx => tx.objectStore('route-indexes').get(code),
   );
-  if (!entry || entry.index.format !== 'tura-route-grid-v1' || !Array.isArray(entry.index.chunks)) return null;
-  if (expectedSha256 && entry.sha256 !== expectedSha256.toLowerCase()) return null;
+  if (!entry || (expectedSha256 && entry.sha256 !== expectedSha256.toLowerCase())) return null;
+  const raw = await entry.data.arrayBuffer();
+  if (raw.byteLength !== entry.byteLength || toHex(sha256(new Uint8Array(raw))) !== entry.sha256) {
+    try {
+      await transaction('route-indexes', 'readwrite', tx => tx.objectStore('route-indexes').delete(code));
+    } catch {
+      // Ignore a failed cleanup; the corrupted index is never returned.
+    }
+    return null;
+  }
+  let index: CountryRouteIndex;
+  try {
+    index = JSON.parse(new TextDecoder().decode(raw)) as CountryRouteIndex;
+    if (index.format !== 'tura-route-grid-v1' || !Array.isArray(index.chunks)) return null;
+  } catch {
+    return null;
+  }
   try {
     await transaction('route-indexes', 'readwrite', tx =>
       tx.objectStore('route-indexes').put({ ...entry, savedAt: Date.now() }),
@@ -252,7 +269,7 @@ export async function getCachedRouteIndex(
   } catch {
     // Recency updates must never prevent an offline index hit.
   }
-  return { index: entry.index, sha256: entry.sha256 };
+  return { index, sha256: entry.sha256 };
 }
 
 function isFeatureCollection(
