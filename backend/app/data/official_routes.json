@@ -1,0 +1,5 @@
+[
+  {
+    "_comment": "Add verified OSM hiking relation records here. relation_id must be the OSM relation ID; source must identify the authoritative route publisher; verified_at must be an ISO-8601 date. Do not infer official status from OSM tags."
+  }
+]
