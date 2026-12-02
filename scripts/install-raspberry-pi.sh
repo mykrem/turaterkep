@@ -93,9 +93,11 @@ docker compose up -d --build --remove-orphans
 
 echo "[5/5] Konténerek állapotának ellenőrzése"
 docker compose ps
+PORT="$(sed -n 's/^TURATERKEP_PORT=//p' .env | tail -n 1)"
+PORT="${PORT:-8080}"
 for attempt in $(seq 1 30); do
-  if curl --fail --silent --max-time 3 "http://127.0.0.1:${TURATERKEP_PORT:-8080}/" >/dev/null; then
-    echo "A Túratérkép telepítése sikeres: http://<Raspberry-Pi-IP>:${TURATERKEP_PORT:-8080}/"
+  if curl --fail --silent --max-time 3 "http://127.0.0.1:$PORT/" >/dev/null; then
+    echo "A Túratérkép telepítése sikeres: http://<Raspberry-Pi-IP>:$PORT/"
     echo "Az alkalmazás frontendje és API-ja kizárólag Docker-konténerekben fut."
     exit 0
   fi
