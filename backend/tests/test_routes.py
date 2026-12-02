@@ -221,3 +221,11 @@ def test_route_cache_keeps_nearby_viewports_separate(monkeypatch):
     assert first_key != nearby_key
     assert main._get_cached_routes(nearby_key, 1) is None
     assert main._get_cached_routes(first_key, 1) == {"viewport": "first"}
+
+
+
+def test_overpass_concurrency_limit_is_positive_and_configured():
+    from app import main
+
+    assert main.OVERPASS_MAX_CONCURRENT_REQUESTS >= 1
+    assert main._overpass_semaphore._value == main.OVERPASS_MAX_CONCURRENT_REQUESTS

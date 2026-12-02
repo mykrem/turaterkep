@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -21,6 +22,8 @@ REGISTRY_FILE = APP_DIR / "data" / "official_routes.json"
 OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
 CACHE_TTL = int(os.getenv("ROUTE_CACHE_TTL", "900"))
 CACHE_MAX_ENTRIES = max(1, int(os.getenv("ROUTE_CACHE_MAX_ENTRIES", "256")))
+OVERPASS_MAX_CONCURRENT_REQUESTS = max(1, int(os.getenv("OVERPASS_MAX_CONCURRENT_REQUESTS", "4")))
+_overpass_semaphore = asyncio.Semaphore(OVERPASS_MAX_CONCURRENT_REQUESTS)
 MAX_BBOX_AREA = float(os.getenv("MAX_BBOX_AREA", "25"))
 _cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
@@ -128,10 +131,11 @@ async def routes(
         return cached
     query = f'[out:json][timeout:35];relation["route"="hiking"]({south},{west},{north},{east});out geom;'
     try:
-        async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.2 (self-hosted hiking map)"}) as client:
-            response = await client.post(OVERPASS_URL, data={"data": query})
-            response.raise_for_status()
-            payload = response.json()
+        async with _overpass_semaphore:
+            async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.2 (self-hosted hiking map)"}) as client:
+                response = await client.post(OVERPASS_URL, data={"data": query})
+                response.raise_for_status()
+                payload = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, f"OSM route data provider unavailable: {exc}") from exc
     result = route_geojson(payload)
@@ -146,10 +150,11 @@ async def full_route(relation_id: int) -> dict[str, Any]:
         raise HTTPException(400, "Relation ID must be a positive integer")
     query = f'[out:json][timeout:35];relation({relation_id});out geom;'
     try:
-        async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.5 (self-hosted hiking map)"}) as client:
-            response = await client.post(OVERPASS_URL, data={"data": query})
-            response.raise_for_status()
-            payload = response.json()
+        async with _overpass_semaphore:
+            async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.5 (self-hosted hiking map)"}) as client:
+                response = await client.post(OVERPASS_URL, data={"data": query})
+                response.raise_for_status()
+                payload = response.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, f"OSM route data provider unavailable: {exc}") from exc
     result = route_geojson(payload)
