@@ -203,3 +203,8 @@ bash scripts/backup-data.sh
 ```
 
 The backup script writes a timestamped archive and SHA-256 sidecar under `backups/`. Backups are excluded from container build contexts and should be copied to separate storage.
+
+
+## Versioning and releases
+
+The current development version is recorded in `VERSION`; release notes are maintained in `CHANGELOG.md`. Releases use tags matching the exact version with a `v` prefix (for example, `v0.1.0-alpha.1`). Pushing such a tag runs the release validation workflow: frontend production build, backend tests and Chromium browser tests. A GitHub Release is published only when all validation steps pass. The current alpha version is not a stable production release; target-device installation and offline/GPS field testing remain outstanding.
