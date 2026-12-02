@@ -1,0 +1,14 @@
+[Unit]
+Description=Túratérkép offline route package retention cleanup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=turaterkep
+Group=turaterkep
+WorkingDirectory=/opt/turaterkep
+ExecStart=/usr/bin/python3 /opt/turaterkep/scripts/cleanup-route-versions.py --apply
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/turaterkep/data/packages
