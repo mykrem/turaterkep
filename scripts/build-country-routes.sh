@@ -18,6 +18,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_DIR="${PACKAGE_DIR:-$ROOT_DIR/data/packages}"
 OVERPASS_URL="${OVERPASS_URL:-https://overpass-api.de/api/interpreter}"
 GRID_DEGREES="${GRID_DEGREES:-1}"
+BUILD_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+PUBLISHED_DIR="$ISO2.routes.$BUILD_ID.d"
 mkdir -p "$PACKAGE_DIR"
 TEMP_JSON="$(mktemp)"
 TEMP_DIR="$PACKAGE_DIR/.$ISO2.routes.building"
@@ -31,14 +33,14 @@ curl --fail --location --retry 3 --retry-delay 5 --max-time 240 \
   --user-agent "TuraTerkep/0.4 (offline hiking route package builder)" \
   --data-urlencode "data=$QUERY" "$OVERPASS_URL" --output "$TEMP_JSON"
 
-python3 - "$TEMP_JSON" "$TEMP_DIR" "$TEMP_INDEX" "$GRID_DEGREES" <<'PY'
+python3 - "$TEMP_JSON" "$TEMP_DIR" "$TEMP_INDEX" "$GRID_DEGREES" "$PUBLISHED_DIR" <<'PY'
 import hashlib
 import json
 import math
 import os
 import sys
 
-source, output_dir, index_path, grid_arg = sys.argv[1:5]
+source, output_dir, index_path, grid_arg, published_dir = sys.argv[1:6]
 grid = float(grid_arg)
 if not math.isfinite(grid) or grid <= 0 or grid > 10:
     raise SystemExit("GRID_DEGREES must be > 0 and <= 10")
@@ -126,6 +128,7 @@ if not chunks:
 index = {
     "format": "tura-route-grid-v1",
     "country": os.path.basename(index_path).split(".")[0],
+    "directory": published_dir,
     "grid_degrees": grid,
     "route_count": route_count,
     "chunk_count": len(chunks),
@@ -137,11 +140,11 @@ print(f"Útvonalrelációk: {route_count}; térbeli chunkok: {len(chunks)}")
 print(f"Index mérete: {os.path.getsize(index_path)} byte")
 PY
 
-# Publish the new index last; readers continue using the previous index until then.
-rm -rf "$FINAL_DIR"
-mv "$TEMP_DIR" "$FINAL_DIR"
+# Publish immutable chunk directory first, then atomically replace the index.
+# Existing requests can continue reading the previous version directory.
+mv "$TEMP_DIR" "$PACKAGE_DIR/$PUBLISHED_DIR"
 mv -f "$TEMP_INDEX" "$PACKAGE_DIR/$ISO2.routes.index.json"
 (cd "$PACKAGE_DIR" && sha256sum "$ISO2.routes.index.json" > "$ISO2.routes.index.json.sha256")
 echo "Kész: $PACKAGE_DIR/$ISO2.routes.index.json"
-echo "Chunk könyvtár: $FINAL_DIR"
+echo "Chunk könyvtár: $PACKAGE_DIR/$PUBLISHED_DIR"
 echo "Megjegyzés: a régi egybefüggő GeoJSON-csomag kompatibilitási tartalékként megmarad."
