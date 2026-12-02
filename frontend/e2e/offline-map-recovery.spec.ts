@@ -74,7 +74,7 @@ test('offline country map recovers from a stale route index and loads the new ch
       await route.fulfill({ status: 200, body: archive, headers: { 'Content-Type': 'application/vnd.pmtiles' } });
       return;
     }
-    const match = /^bytes=(\\d+)-(\\d+)$/.exec(range);
+    const match = /^bytes=(\d+)-(\d+)$/.exec(range);
     if (!match) {
       await route.fulfill({ status: 416, headers: { 'Content-Range': `bytes */${archive.length}` } });
       return;
