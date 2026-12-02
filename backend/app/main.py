@@ -159,15 +159,87 @@ async def offline_countries() -> dict[str, Any]:
     return {"packages": manifest, "count": len(manifest)}
  
 
+def clip_route_line(coordinates: list[list[float]], west: float, south: float, east: float, north: float) -> list[list[float]]:
+    """Clip a polyline to a viewport using the Liang-Barsky segment algorithm."""
+    clipped: list[list[float]] = []
+    for first, second in zip(coordinates, coordinates[1:]):
+        x0, y0 = first
+        x1, y1 = second
+        dx, dy = x1 - x0, y1 - y0
+        lower, upper = 0.0, 1.0
+        for p, q in ((-dx, x0 - west), (dx, east - x0), (-dy, y0 - south), (dy, north - y0)):
+            if p == 0:
+                if q < 0:
+                    lower, upper = 1.0, 0.0
+                    break
+                continue
+            ratio = q / p
+            if p < 0:
+                lower = max(lower, ratio)
+            else:
+                upper = min(upper, ratio)
+            if lower > upper:
+                break
+        if lower > upper:
+            if len(clipped) >= 2:
+                break
+            continue
+        start = [x0 + lower * dx, y0 + lower * dy]
+        end = [x0 + upper * dx, y0 + upper * dy]
+        if not clipped or clipped[-1] != start:
+            if len(clipped) >= 2:
+                # A disconnected clipped segment starts a new line in the caller.
+                break
+            clipped.append(start)
+        clipped.append(end)
+    return clipped
+
+
+def clip_route_collection(data: dict[str, Any], west: float, south: float, east: float, north: float) -> dict[str, Any]:
+    features = []
+    for feature in data.get("features", []):
+        geometry = feature.get("geometry") or {}
+        lines = geometry.get("coordinates", []) if geometry.get("type") == "MultiLineString" else [geometry.get("coordinates", [])]
+        clipped_lines = []
+        for line in lines:
+            segment = clip_route_line(line, west, south, east, north)
+            if len(segment) >= 2:
+                clipped_lines.append(segment)
+        if clipped_lines:
+            item = dict(feature)
+            item["geometry"] = {"type": "MultiLineString", "coordinates": clipped_lines}
+            features.append(item)
+    return {"type": "FeatureCollection", "features": features}
+
+
 @app.get("/api/offline/countries/{country_code}/routes")
-async def download_country_routes(country_code: str) -> FileResponse:
+async def download_country_routes(
+    country_code: str,
+    south: float | None = Query(None, ge=-85, le=85),
+    west: float | None = Query(None, ge=-180, le=180),
+    north: float | None = Query(None, ge=-85, le=85),
+    east: float | None = Query(None, ge=-180, le=180),
+) -> dict[str, Any]:
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
     file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
     if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
         raise HTTPException(404, "Offline hiking routes are not available for this country")
-    return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
+    supplied = (south is not None, west is not None, north is not None, east is not None)
+    if any(supplied) and not all(supplied):
+        raise HTTPException(422, "south, west, north and east must be supplied together")
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(500, "Offline hiking route package is invalid") from exc
+    if all(supplied):
+        if south >= north or west >= east:
+            raise HTTPException(422, "Invalid route viewport bounds")
+        if (north - south) * (east - west) > MAX_BBOX_AREA:
+            raise HTTPException(413, "Area too large. Zoom in before loading hiking routes.")
+        return clip_route_collection(data, west, south, east, north)
+    return data
 
 
 @app.get("/api/offline/countries/{country_code}/download")
