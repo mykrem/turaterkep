@@ -250,7 +250,7 @@ def _load_indexed_route_chunks(code: str, south: float, west: float, north: floa
                 raise ValueError("Invalid route chunk filename")
             chunk_file = (PACKAGE_DIR / directory / filename).resolve()
             chunk_dir = (PACKAGE_DIR / directory).resolve()
-            if chunk_dir not in chunk_file.parents or not chunk_file.is_file():
+            if chunk_dir.parent != PACKAGE_DIR.resolve() or chunk_dir not in chunk_file.parents or not chunk_file.is_file():
                 continue
             raw_chunk = chunk_file.read_bytes()
             expected_hash = chunk.get("sha256")
@@ -287,8 +287,18 @@ def _read_country_route_index(code: str) -> tuple[dict[str, Any], bytes]:
         if not match or match.group(1).lower() != digest:
             raise ValueError("Route index checksum mismatch")
         index = json.loads(raw)
-        if index.get("format") != "tura-route-grid-v1" or not isinstance(index.get("chunks"), list):
+        if not isinstance(index, dict) or index.get("format") != "tura-route-grid-v1" or not isinstance(index.get("chunks"), list):
             raise ValueError("Invalid route index")
+        for item in index["chunks"]:
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("id"), str)
+                or not isinstance(item.get("file"), str)
+                or Path(item["file"]).name != item["file"]
+                or not isinstance(item.get("sha256"), str)
+                or not re.fullmatch(r"[a-fA-F0-9]{64}", item["sha256"])
+            ):
+                raise ValueError("Invalid route chunk entry")
         directory = index.get("directory", f"{code}.routes.d")
         if not isinstance(directory, str) or Path(directory).name != directory or not directory.startswith(f"{code}.routes.") or not directory.endswith(".d"):
             raise ValueError("Invalid route chunk directory")
@@ -327,7 +337,7 @@ async def download_country_route_chunk(country_code: str, chunk_id: str) -> Resp
     directory = index.get("directory", f"{code}.routes.d")
     chunk_dir = (PACKAGE_DIR / directory).resolve()
     file = (chunk_dir / filename).resolve()
-    if chunk_dir not in file.parents or not file.is_file():
+    if chunk_dir.parent != PACKAGE_DIR.resolve() or chunk_dir not in file.parents or not file.is_file():
         raise HTTPException(404, "Offline hiking route chunk is not available")
     try:
         raw = file.read_bytes()
