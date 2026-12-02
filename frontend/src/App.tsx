@@ -5,6 +5,8 @@ import {
   deleteOfflinePackage,
   downloadCountryPackage,
   listOfflinePackages,
+  getCachedRoutes,
+  saveRouteCache,
   OfflinePackageMeta,
 } from './offlineStore';
 
@@ -231,11 +233,17 @@ export default function App() {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     const b = map.getBounds();
+    const bounds = {
+      south: b.getSouth(),
+      west: b.getWest(),
+      north: b.getNorth(),
+      east: b.getEast(),
+    };
     const params = new URLSearchParams({
-      south: b.getSouth().toFixed(5),
-      west: b.getWest().toFixed(5),
-      north: b.getNorth().toFixed(5),
-      east: b.getEast().toFixed(5),
+      south: bounds.south.toFixed(5),
+      west: bounds.west.toFixed(5),
+      north: bounds.north.toFixed(5),
+      east: bounds.east.toFixed(5),
     });
     setStatus('Túraútvonalak lekérése a saját API-ról…');
     try {
@@ -244,13 +252,25 @@ export default function App() {
         const detail = await response.json().catch(() => null);
         throw new Error(detail?.detail ?? 'HTTP ' + response.status);
       }
-      routeDataRef.current = await response.json() as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+      const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+      routeDataRef.current = data;
+      await saveRouteCache(bounds, data);
       const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
-      source?.setData(routeDataRef.current);
-      const officialCount = routeDataRef.current.features.filter(feature => feature.properties?.official).length;
-      setStatus(`Betöltve: ${routeDataRef.current.features.length} szakasz, ebből ${officialCount} hivatalos • OSM`);
+      source?.setData(data);
+      const officialCount = data.features.filter(feature => feature.properties?.official).length;
+      setStatus(`Betöltve: ${data.features.length} szakasz, ebből ${officialCount} hivatalos • helyi gyorsítótár frissítve`);
     } catch (error) {
-      setStatus('Az útvonalak nem érhetők el: ' + (error instanceof Error ? error.message : 'ismeretlen hiba'));
+      try {
+        const cached = await getCachedRoutes(bounds);
+        if (!cached) throw error;
+        routeDataRef.current = cached as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+        const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
+        source?.setData(routeDataRef.current);
+        const officialCount = routeDataRef.current.features.filter(feature => feature.properties?.official).length;
+        setStatus(`Offline útvonaladatok: ${routeDataRef.current.features.length} szakasz, ebből ${officialCount} hivatalos • mentett nézet`);
+      } catch {
+        setStatus('Az útvonalak nem érhetők el ehhez a nézethez offline módban. Korábban töltsd be ezt a területet internetkapcsolattal.');
+      }
     }
   }
 
