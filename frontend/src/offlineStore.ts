@@ -80,15 +80,17 @@ export async function downloadCountryPackage(
   }
 
   const existing = (await listOfflinePackages()).find(item => item.code === code);
-  const samePackage = existing && existing.sizeBytes === sizeBytes && existing.sha256 === expectedSha256.toLowerCase();
-  if (existing && !samePackage) await deleteOfflinePackage(code);
-  const meta: OfflinePackageMeta = samePackage
-    ? existing
-    : {
-        code, sizeBytes, sha256: expectedSha256.toLowerCase(),
-        chunkSize: CHUNK_SIZE, totalChunks: Math.ceil(sizeBytes / CHUNK_SIZE),
-        downloadedChunks: [], completed: false, updatedAt: Date.now(),
-      };
+  let meta: OfflinePackageMeta;
+  if (existing && existing.sizeBytes === sizeBytes && existing.sha256 === expectedSha256.toLowerCase()) {
+    meta = existing;
+  } else {
+    if (existing) await deleteOfflinePackage(code);
+    meta = {
+      code, sizeBytes, sha256: expectedSha256.toLowerCase(),
+      chunkSize: CHUNK_SIZE, totalChunks: Math.ceil(sizeBytes / CHUNK_SIZE),
+      downloadedChunks: [], completed: false, updatedAt: Date.now(),
+    };
+  }
 
   if (meta.completed) {
     if (await verifyPackage(meta)) {
