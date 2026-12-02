@@ -91,3 +91,66 @@ def test_route_geojson_groups_multiple_way_members_into_one_relation_feature(mon
         [[1, 2], [2, 3]],
         [[3, 4], [4, 5]],
     ]
+
+
+def test_full_route_endpoint_returns_complete_relation_geometry(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    osm_payload = {
+        "elements": [{
+            "type": "relation",
+            "id": 987654,
+            "tags": {"name": "Complete route", "route": "hiking"},
+            "members": [
+                {"type": "way", "ref": 1, "geometry": [
+                    {"lon": 18.0, "lat": 47.0}, {"lon": 18.1, "lat": 47.1},
+                ]},
+                {"type": "way", "ref": 2, "geometry": [
+                    {"lon": 18.2, "lat": 47.2}, {"lon": 18.3, "lat": 47.3},
+                ]},
+            ],
+        }],
+    }
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return osm_payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, data):
+            assert "relation(987654)" in data["data"]
+            return FakeResponse()
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(main, "official_registry", lambda: {})
+
+    response = TestClient(main.app).get("/api/routes/987654")
+
+    assert response.status_code == 200
+    feature = response.json()["features"][0]
+    assert feature["id"] == "987654"
+    assert feature["geometry"]["type"] == "MultiLineString"
+    assert len(feature["geometry"]["coordinates"]) == 2
+    assert feature["geometry"]["coordinates"][1][-1] == [18.3, 47.3]
+
+
+def test_full_route_endpoint_rejects_non_positive_relation_id():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    response = TestClient(app).get("/api/routes/0")
+
+    assert response.status_code == 400
