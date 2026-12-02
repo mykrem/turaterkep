@@ -32,7 +32,7 @@ def test_cleanup_dry_run_preserves_active_and_newest_versions(tmp_path, capsys):
         "chunks": [],
     }), encoding="utf-8")
 
-    cleanup_module.cleanup(package_dir, keep=2, max_versions=4, max_country_bytes=0, min_age_hours=168, apply=False)
+    cleanup_module.cleanup(package_dir, keep=2, max_versions=2, max_country_bytes=0, min_age_hours=168, apply=False)
 
     assert old.is_dir()
     assert previous.is_dir()
@@ -93,7 +93,7 @@ def test_cleanup_enforces_version_count_and_country_storage_quota(tmp_path):
     }), encoding="utf-8")
 
     result = cleanup_module.cleanup(
-        package_dir, keep=1, max_versions=3, max_country_bytes=1,
+        package_dir, keep=1, max_versions=3, max_country_bytes=6,
         min_age_hours=168, apply=True,
     )
 
