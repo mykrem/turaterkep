@@ -1,123 +1,108 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT_DIR"
+# One-line Raspberry Pi bootstrap:
+# curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
 
-INSTALL_DOCKER=false
-START_STACK=false
-PULL_IMAGES=false
-ALLOW_NON_ARM64=false
+REPOSITORY="https://github.com/mykrem/turaterkep"
+BRANCH="${TURATERKEP_BRANCH:-main}"
+INSTALL_DIR="${TURATERKEP_INSTALL_DIR:-/opt/turaterkep}"
+START_STACK=true
 
 usage() {
   cat <<'EOF'
-Túratérkép Raspberry Pi telepítő
+Túratérkép egysoros Raspberry Pi telepítő
 
-Használat:
-  sudo bash scripts/install-raspberry-pi.sh [opciók]
+Futtatás:
+  curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
 
-Opciók:
-  --install-docker     Docker Engine + Compose plugin telepítése a hivatalos Debian tárolóból
-  --start              Alkalmazás indítása/építése a helyi forrásból
-  --pull-images        Előre kiadott GHCR image-ek letöltése és indítása (a --start helyett)
-  --allow-non-arm64    Architektúra-ellenőrzés kihagyása fejlesztői teszthez
-  -h, --help           Súgó
+Opcionális környezeti változók:
+  TURATERKEP_INSTALL_DIR=/opt/turaterkep
+  TURATERKEP_BRANCH=main
 
-Alapértelmezésben csak ellenőrzéseket és előkészítést végez; nem indít konténert.
-A --pull-images opció csak már publikált release taggel használható.
+A telepítő Debian 12+ ARM64 rendszert vár. Szükség esetén telepíti a Docker Engine-t
+és a Compose plugint, letölti az alkalmazást, megőrzi a meglévő .env/data/backups
+tartalmat, majd Docker Compose segítségével elindítja a konténereket.
 EOF
 }
 
-while (($#)); do
-  case "$1" in
-    --install-docker) INSTALL_DOCKER=true ;;
-    --start) START_STACK=true ;;
-    --pull-images) PULL_IMAGES=true ;;
-    --allow-non-arm64) ALLOW_NON_ARM64=true ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "Ismeretlen opció: $1" >&2; usage >&2; exit 2 ;;
-  esac
-  shift
-done
-
-if [[ "$START_STACK" == true && "$PULL_IMAGES" == true ]]; then
-  echo "A --start és --pull-images opció együtt nem használható." >&2
-  exit 2
-fi
-
-if [[ "$ALLOW_NON_ARM64" != true ]]; then
-  ARCH="$(dpkg --print-architecture 2>/dev/null || uname -m)"
-  if [[ "$ARCH" != "arm64" && "$ARCH" != "aarch64" ]]; then
-    echo "Ez a telepítő ARM64 rendszert vár; észlelt architektúra: $ARCH" >&2
-    echo "Fejlesztői ellenőrzéshez használd a --allow-non-arm64 opciót." >&2
-    exit 1
-  fi
-fi
-
-if [[ -r /etc/os-release ]]; then
-  . /etc/os-release
-else
-  echo "Nem olvasható az /etc/os-release." >&2
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then usage; exit 0; fi
+if [[ $# -ne 0 ]]; then echo "Ez az egysoros telepítő nem fogad parancssori opciókat." >&2; usage >&2; exit 2; fi
+if [[ "$(id -u)" -ne 0 ]]; then echo "Root jogosultság szükséges. Használd a curl | sudo bash formát." >&2; exit 1; fi
+if [[ ! -r /etc/os-release ]]; then echo "Nem olvasható az /etc/os-release." >&2; exit 1; fi
+. /etc/os-release
+if [[ "${ID:-}" != "debian" || "${VERSION_ID%%.*}" -lt 12 ]]; then
+  echo "Debian 12 vagy újabb szükséges; észlelt rendszer: ${PRETTY_NAME:-ismeretlen}" >&2
   exit 1
 fi
-if [[ "${ID:-}" != "debian" && "${ID_LIKE:-}" != *debian* ]]; then
-  echo "Debian-alapú rendszer szükséges; észlelt rendszer: ${PRETTY_NAME:-ismeretlen}" >&2
-  exit 1
-fi
-if [[ "${VERSION_CODENAME:-}" == "" ]]; then
-  echo "Nem sikerült meghatározni a Debian kiadás kódnevét." >&2
+ARCH="$(dpkg --print-architecture)"
+if [[ "$ARCH" != "arm64" ]]; then
+  echo "ARM64 Debian szükséges; észlelt architektúra: $ARCH" >&2
   exit 1
 fi
 
-if [[ "$INSTALL_DOCKER" == true ]]; then
-  if [[ "$(id -u)" -ne 0 ]]; then
-    echo "A Docker telepítéséhez root jogosultság kell. Futtasd sudo-val." >&2
-    exit 1
-  fi
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+  echo "[1/5] Docker Engine és Compose telepítése"
   apt-get update
   apt-get install -y ca-certificates curl
   install -m 0755 -d /etc/apt/keyrings
   curl --fail --location --retry 3 https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
   chmod a+r /etc/apt/keyrings/docker.asc
-  ARCH="$(dpkg --print-architecture)"
-  printf 'Types: deb\nURIs: https://download.docker.com/linux/debian\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: /etc/apt/keyrings/docker.asc\n' "$VERSION_CODENAME" "$ARCH" > /etc/apt/sources.list.d/docker.sources
+  printf 'Types: deb\nURIs: https://download.docker.com/linux/debian\nSuites: %s\nComponents: stable\nArchitectures: arm64\nSigned-By: /etc/apt/keyrings/docker.asc\n' "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.sources
   apt-get update
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-  if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-    usermod -aG docker "$SUDO_USER"
-    echo "A(z) $SUDO_USER felhasználó bekerült a docker csoportba; új bejelentkezés szükséges."
-  fi
-  systemctl enable --now docker
 fi
 
-command -v docker >/dev/null 2>&1 || {
-  echo "Docker nem található. Telepítsd külön, vagy futtasd: sudo bash scripts/install-raspberry-pi.sh --install-docker" >&2
-  exit 1
-}
-docker compose version >/dev/null
+systemctl enable --now docker
+docker info >/dev/null
+echo "[2/5] Docker daemon elérhető"
 
+TEMP_DIR="$(mktemp -d)"
+cleanup() { rm -rf "$TEMP_DIR"; }
+trap cleanup EXIT
+ARCHIVE="$TEMP_DIR/source.tar.gz"
+STAGING="$TEMP_DIR/source"
+mkdir -p "$STAGING"
+echo "[3/5] Alkalmazás letöltése ($BRANCH)"
+curl --fail --location --retry 3 "$REPOSITORY/archive/refs/heads/$BRANCH.tar.gz" -o "$ARCHIVE"
+tar -xzf "$ARCHIVE" -C "$STAGING" --strip-components=1
+
+mkdir -p "$INSTALL_DIR"
+# Preserve user data and configuration; update only application source files.
+for item in "$INSTALL_DIR/.env" "$INSTALL_DIR/data" "$INSTALL_DIR/backups"; do
+  if [[ -e "$item" ]]; then
+    mkdir -p "$TEMP_DIR/preserve"
+    cp -a "$item" "$TEMP_DIR/preserve/"
+  fi
+done
+cp -a "$STAGING/." "$INSTALL_DIR/"
+if [[ -d "$TEMP_DIR/preserve" ]]; then
+  cp -a "$TEMP_DIR/preserve/." "$INSTALL_DIR/"
+fi
+cd "$INSTALL_DIR"
+mkdir -p data/packages backups
 if [[ ! -f .env ]]; then
   cp .env.example .env
-  echo "Létrehoztam a .env fájlt az .env.example alapján. Ellenőrizd a beállításokat."
+  echo "FIGYELEM: létrejött az alap .env. A CORS_ORIGINS és TURATERKEP_PORT értékeket ellenőrizd."
 fi
 
-mkdir -p data/packages backups
-chmod +x scripts/*.sh
-echo "[1/3] Docker és Compose: rendben"
-echo "[2/3] Tartós könyvtárak: data/packages, backups"
-echo "[3/3] Compose konfiguráció ellenőrzése"
+echo "[4/5] Compose konfiguráció ellenőrzése és ARM64 image-ek építése"
 docker compose config --quiet
-bash scripts/verify-deployment.sh
+docker compose up -d --build --remove-orphans
 
-if [[ "$PULL_IMAGES" == true ]]; then
-  docker compose pull
-  docker compose up -d
-elif [[ "$START_STACK" == true ]]; then
-  docker compose up -d --build
-else
-  echo "Előkészítés kész. Indításhoz: sudo -u <felhasználó> docker compose up -d --build"
-fi
+echo "[5/5] Konténerek állapotának ellenőrzése"
+docker compose ps
+for attempt in $(seq 1 30); do
+  if curl --fail --silent --max-time 3 "http://127.0.0.1:${TURATERKEP_PORT:-8080}/" >/dev/null; then
+    echo "A Túratérkép telepítése sikeres: http://<Raspberry-Pi-IP>:${TURATERKEP_PORT:-8080}/"
+    echo "Az alkalmazás frontendje és API-ja kizárólag Docker-konténerekben fut."
+    exit 0
+  fi
+  sleep 2
+done
 
-if [[ "$START_STACK" == true || "$PULL_IMAGES" == true ]]; then
-  bash scripts/health-check.sh
-fi
+echo "A konténerek elindultak, de a frontend HTTP ellenőrzése nem sikerült." >&2
+docker compose ps >&2
+docker compose logs --tail=80 >&2
+exit 1
