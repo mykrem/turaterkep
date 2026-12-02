@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, updateOffRouteState } from '../src/navigation';
+import { INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, updateArrivalState, updateOffRouteState } from '../src/navigation';
 
 test('matches GPS fixes to LineString and MultiLineString route geometry', () => {
   const line: GeoJSON.LineString = {
@@ -45,4 +45,24 @@ test('off-route warning uses consecutive fixes and separate recovery threshold',
 test('invalid route distance does not change off-route state', () => {
   const state = updateOffRouteState(INITIAL_OFF_ROUTE_STATE, Number.NaN);
   expect(state).toEqual(INITIAL_OFF_ROUTE_STATE);
+});
+
+test('arrival requires three consecutive accurate fixes near the route end', () => {
+  let state = INITIAL_ARRIVAL_STATE;
+  state = updateArrivalState(state, 20, 10);
+  expect(state.arrived).toBe(false);
+  state = updateArrivalState(state, 18, 12);
+  expect(state.arrived).toBe(false);
+  state = updateArrivalState(state, 15, 8);
+  expect(state.arrived).toBe(true);
+  expect(updateArrivalState(state, 0, 0).arrived).toBe(true);
+});
+
+test('arrival counter resets when GPS leaves the endpoint tolerance', () => {
+  let state = updateArrivalState(INITIAL_ARRIVAL_STATE, 20, 10);
+  state = updateArrivalState(state, 22, 12);
+  state = updateArrivalState(state, 40, 10);
+  expect(state).toEqual(INITIAL_ARRIVAL_STATE);
+  state = updateArrivalState(state, 10, 40);
+  expect(state).toEqual(INITIAL_ARRIVAL_STATE);
 });
