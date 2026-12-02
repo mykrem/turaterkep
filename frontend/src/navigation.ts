@@ -91,11 +91,6 @@ export function matchPositionToRoute(
     : geometry.type === 'MultiLineString'
       ? geometry.coordinates as Coordinate[][]
       : [];
-  const lines: Coordinate[][] = geometry.type === 'LineString'
-    ? [geometry.coordinates as Coordinate[]]
-    : geometry.type === 'MultiLineString'
-      ? geometry.coordinates as Coordinate[][]
-      : [];
   let best: RouteMatch | null = null;
 
   lines.forEach((line, lineIndex) => {
