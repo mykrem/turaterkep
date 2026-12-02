@@ -7,8 +7,6 @@ import {
   listOfflinePackages,
   getCachedRoutes,
   saveRouteCache,
-  getCountryRoutes,
-  saveCountryRoutes,
   OfflinePackageMeta,
 } from './offlineStore';
 
