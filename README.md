@@ -67,3 +67,8 @@ The download endpoint supports single byte ranges, allowing downloads to resume 
 ## Hiking route geometry efficiency
 
 Hiking relation exports use one GeoJSON feature per OSM relation. Each feature stores its member ways as a `MultiLineString`, keeping relation metadata only once instead of repeating it for every way segment. This reduces feature count and duplicated properties while preserving disconnected route geometry parts. Both online API responses and generated country route packages use the same representation.
+
+
+## Viewport-based country route loading
+
+Country route packages remain a single checksum-verified source dataset on the server, but the browser no longer downloads and stores the entire country GeoJSON when opening an offline map. Instead it requests the current map viewport from the country route endpoint. The API clips route line segments to the requested bounds and returns only visible geometry; successful viewport responses use the existing bounded IndexedDB route-view cache. Previously visited areas can therefore be reopened without a network connection. The country route endpoint still supports a full response when no viewport parameters are supplied for compatibility and maintenance.
