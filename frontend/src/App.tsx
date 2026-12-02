@@ -7,6 +7,8 @@ import {
   listOfflinePackages,
   getCachedRoutes,
   saveRouteCache,
+  getCountryRoutes,
+  saveCountryRoutes,
   OfflinePackageMeta,
 } from './offlineStore';
 
@@ -22,7 +24,7 @@ type RouteProperties = {
   official_source: string;
   official_verified_at: string;
 };
-type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string };
+type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string; routes_size_bytes: number | null; routes_sha256: string | null; routes_download_url: string | null };
 type DownloadState = { received: number; total: number; active: boolean };
 
 const countryNames = new Intl.DisplayNames(['hu'], { type: 'region' });
@@ -211,11 +213,35 @@ export default function App() {
       const archive = new PMTiles(archiveUrl);
       pmtilesProtocol.add(archive);
       const header = await archive.getHeader();
+      let routeMessage = 'Ehhez az országhoz nincs közzétett offline útvonalcsomag.';
+      try {
+        const catalogueResponse = await fetch('/api/offline/countries');
+        if (catalogueResponse.ok) {
+          const catalogue = await catalogueResponse.json() as { packages?: CountryPackage[] };
+          const routePackage = catalogue.packages?.find(item => item.code === code);
+          if (routePackage?.routes_sha256 && routePackage.routes_download_url) {
+            const response = await fetch(routePackage.routes_download_url, { cache: 'no-store' });
+            if (response.ok) {
+              routeDataRef.current = await saveCountryRoutes(code, routePackage.routes_sha256, await response.arrayBuffer()) as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+              routeMessage = `${routeDataRef.current.features.length} offline útvonalszakasz betöltve.`;
+            }
+          }
+        }
+      } catch {
+        // Fall back to the previously installed country route data below.
+      }
+      if (!routeDataRef.current.features.length) {
+        const cachedRoutes = await getCountryRoutes(code);
+        if (cachedRoutes) {
+          routeDataRef.current = cachedRoutes as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+          routeMessage = `${routeDataRef.current.features.length} korábban letöltött offline útvonalszakasz.`;
+        }
+      }
       map.setStyle(offlineStyle(archiveUrl));
       map.once('style.load', () => map.flyTo({ center: [header.centerLon, header.centerLat], zoom: Math.max(5, Math.min(9, header.maxZoom - 3)) }));
       setOfflineCountry(code);
       setPanel(null);
-      setStatus(`Offline térkép: ${countryNames.of(code.toUpperCase()) ?? code.toUpperCase()}`);
+      setStatus(`Offline térkép: ${countryNames.of(code.toUpperCase()) ?? code.toUpperCase()} • ${routeMessage}`);
     } catch (error) {
       setStatus('Az offline térkép nem nyitható meg: ' + (error instanceof Error ? error.message : 'ismeretlen hiba'));
     }
@@ -245,6 +271,18 @@ export default function App() {
       north: bounds.north.toFixed(5),
       east: bounds.east.toFixed(5),
     });
+    if (offlineCountry) {
+      const countryRoutes = await getCountryRoutes(offlineCountry);
+      if (countryRoutes) {
+        routeDataRef.current = countryRoutes as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
+        const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
+        source?.setData(routeDataRef.current);
+        setStatus(`Offline útvonalak: ${countryRoutes.features.length} szakasz`);
+      } else {
+        setStatus('Ehhez az országhoz nincs telepített offline útvonalcsomag. Internetkapcsolattal előbb nyisd meg az ország offline térképét.');
+      }
+      return;
+    }
     setStatus('Túraútvonalak lekérése a saját API-ról…');
     try {
       const response = await fetch('/api/routes?' + params.toString());
