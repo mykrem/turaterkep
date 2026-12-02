@@ -157,6 +157,15 @@ def self_test() -> None:
         (directory / "index.json").write_bytes(index_raw)
         validate_package(root, country)
 
+        chunk_path = directory / "g1_1.geojson"
+        chunk_path.write_bytes(b"{}")
+        try:
+            validate_package(root, country)
+        except ValidationError:
+            pass
+        else:
+            raise AssertionError("A sérült route chunkot a validátornak el kell utasítania.")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
