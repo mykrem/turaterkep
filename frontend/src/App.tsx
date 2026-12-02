@@ -334,6 +334,10 @@ export default function App() {
   }
 
   async function beginTrack() {
+    if (!navigator.geolocation) {
+      setStatus('A böngésző nem támogatja a GPS-helymeghatározást.');
+      return;
+    }
     try {
       const now = new Date();
       const name = `Túra ${now.toLocaleDateString('hu-HU')} ${now.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })}`;
@@ -400,11 +404,13 @@ export default function App() {
   async function showTrack(track: SavedTrack) {
     if (currentTrack?.status === 'recording') await pauseTrack();
     else stopGpsWatch();
+    const tracks = await listTracks();
+    const selectedTrack = tracks.find(item => item.id === track.id) ?? track;
     const points = await getTrackPoints(track.id);
     trackPointsRef.current = points;
     lastTrackPointRef.current = points[points.length - 1] ?? null;
     setTrackPoints(points);
-    setCurrentTrack(track);
+    setCurrentTrack(selectedTrack);
     refreshTrackMap();
     if (points.length > 0) mapRef.current?.flyTo({ center: [points[0].longitude, points[0].latitude], zoom: 13 });
   }
