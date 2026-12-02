@@ -56,7 +56,7 @@ def test_cleanup_apply_deletes_only_expired_unprotected_versions(tmp_path):
 
     removed = cleanup_module.cleanup(package_dir, keep=2, max_versions=4, max_country_bytes=0, min_age_hours=168, apply=True)
 
-    assert removed > 0
+    assert removed["removed_bytes"] > 0
     assert not old.exists()
     assert previous.is_dir()
     assert active.is_dir()
