@@ -5,7 +5,7 @@
 On a clean Raspberry Pi running Debian 12 or newer, 64-bit ARM, run this single command as an administrator:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
+sudo apt-get update && sudo apt-get install -y curl && curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
 ```
 
 The installer installs Docker Engine and the Docker Compose plugin from Docker's signed Debian repository when missing, downloads the current `main` source archive, preserves an existing `.env`, `data/`, and `backups/`, then builds and starts the application with Docker Compose. The default install directory is `/opt/turaterkep`; override it with `TURATERKEP_INSTALL_DIR` if needed.
