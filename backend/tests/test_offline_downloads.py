@@ -496,3 +496,56 @@ def test_route_index_endpoint_waits_for_exclusive_package_publication_lock(tmp_p
     assert finished.is_set()
     assert result["response"].status_code == 200
     assert result["response"].content == index
+
+
+def test_pmtiles_download_keeps_open_snapshot_when_publisher_replaces_path(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import os
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    package = package_dir / "hu.pmtiles"
+    package.write_bytes(b"previous-complete-package")
+    replacement = package_dir / "hu.pmtiles.next"
+    replacement.write_bytes(b"new-complete-package")
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    @contextmanager
+    def replace_after_reader_opens():
+        yield
+        os.replace(replacement, package)
+
+    monkeypatch.setattr(main, "_package_read_lock", replace_after_reader_opens)
+
+    response = TestClient(app).get("/api/offline/countries/hu/download")
+
+    assert response.status_code == 200
+    assert response.content == b"previous-complete-package"
+    assert package.read_bytes() == b"new-complete-package"
+
+
+def test_legacy_route_download_keeps_open_snapshot_when_publisher_replaces_path(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import os
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    package = package_dir / "hu.routes.geojson"
+    package.write_bytes(b'{"type":"FeatureCollection","features":[{"id":"old"}]}')
+    replacement = package_dir / "hu.routes.geojson.next"
+    replacement.write_bytes(b'{"type":"FeatureCollection","features":[{"id":"new"}]}')
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    @contextmanager
+    def replace_after_reader_opens():
+        yield
+        os.replace(replacement, package)
+
+    monkeypatch.setattr(main, "_package_read_lock", replace_after_reader_opens)
+
+    response = TestClient(app).get("/api/offline/countries/hu/routes")
+
+    assert response.status_code == 200
+    assert b'"old"' in response.content
+    assert b'"new"' not in response.content
+    assert package.read_bytes() == b'{"type":"FeatureCollection","features":[{"id":"new"}]}'

@@ -520,7 +520,30 @@ def download_country_routes(
             file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
             if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
                 raise HTTPException(404, "Offline hiking routes are not available for this country")
-            return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
+            try:
+                handle = file.open("rb")
+                size = os.fstat(handle.fileno()).st_size
+            except OSError as exc:
+                raise HTTPException(404, "Offline hiking routes are not available for this country") from exc
+
+            async def stream_legacy_routes():
+                try:
+                    while True:
+                        block = handle.read(1024 * 1024)
+                        if not block:
+                            break
+                        yield block
+                finally:
+                    handle.close()
+
+            return StreamingResponse(
+                stream_legacy_routes(),
+                media_type="application/geo+json",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{code}.routes.geojson"',
+                    "Content-Length": str(size),
+                },
+            )
 
         _valid_viewport(south, west, north, east)
         index_file = PACKAGE_DIR / f"{code}.routes.index.json"
@@ -550,34 +573,47 @@ async def download_country(country_code: str, request: Request) -> StreamingResp
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
+
     file = (PACKAGE_DIR / f"{code}.pmtiles").resolve()
-    if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
+    if file.parent != PACKAGE_DIR.resolve():
         raise HTTPException(404, "Offline package is not available for this country")
 
-    size = file.stat().st_size
-    modified = file.stat().st_mtime_ns
-    etag = f'"{size:x}-{modified:x}"'
-    range_header = request.headers.get("range")
-    start, end, status_code = 0, size - 1, 200
-    if range_header:
-        import re
-        match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
-        if not match or (not match.group(1) and not match.group(2)):
-            raise HTTPException(416, "Invalid byte range", headers={"Content-Range": f"bytes */{size}"})
-        if not match.group(1):
-            suffix = int(match.group(2))
-            start = max(0, size - suffix)
-        else:
-            start = int(match.group(1))
-            if match.group(2):
-                end = int(match.group(2))
-        if start >= size or start > end:
-            raise HTTPException(416, "Requested range is not satisfiable", headers={"Content-Range": f"bytes */{size}"})
-        end = min(end, size - 1)
-        status_code = 206
+    # Open the inode while holding the shared lock. The publisher replaces the
+    # pathname atomically; an already-open descriptor continues serving the
+    # complete previous package even after the lock is released.
+    with _package_read_lock():
+        try:
+            handle = file.open("rb")
+            stat = os.fstat(handle.fileno())
+        except OSError as exc:
+            raise HTTPException(404, "Offline package is not available for this country") from exc
+
+        size = stat.st_size
+        modified = stat.st_mtime_ns
+        etag = f'"{size:x}-{modified:x}"'
+        range_header = request.headers.get("range")
+        start, end, status_code = 0, size - 1, 200
+        if range_header:
+            import re
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+            if not match or (not match.group(1) and not match.group(2)):
+                handle.close()
+                raise HTTPException(416, "Invalid byte range", headers={"Content-Range": f"bytes */{size}"})
+            if not match.group(1):
+                suffix = int(match.group(2))
+                start = max(0, size - suffix)
+            else:
+                start = int(match.group(1))
+                if match.group(2):
+                    end = int(match.group(2))
+            if start >= size or start > end:
+                handle.close()
+                raise HTTPException(416, "Requested range is not satisfiable", headers={"Content-Range": f"bytes */{size}"})
+            end = min(end, size - 1)
+            status_code = 206
 
     async def stream_file():
-        with file.open("rb") as handle:
+        try:
             handle.seek(start)
             remaining = end - start + 1
             while remaining > 0:
@@ -586,6 +622,8 @@ async def download_country(country_code: str, request: Request) -> StreamingResp
                     break
                 remaining -= len(block)
                 yield block
+        finally:
+            handle.close()
 
     headers = {
         "Accept-Ranges": "bytes",
