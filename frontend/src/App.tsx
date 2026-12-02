@@ -474,19 +474,22 @@ export default function App() {
             const features = loadedCollections.flatMap(collection => collection?.features ?? []) as GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>[];
             const data = clipRouteFeatures(features, bounds);
             routeDataRef.current = data;
-            let viewCacheSaved = true;
-            try {
-              await saveRouteCache(bounds, data);
-            } catch {
-              viewCacheSaved = false;
+            const missing = selectedChunks.length - cacheHits - networkHits;
+            let viewCacheSaved = false;
+            if (missing === 0) {
+              try {
+                await saveRouteCache(bounds, data);
+                viewCacheSaved = true;
+              } catch {
+                viewCacheSaved = false;
+              }
             }
             if (!isCurrent()) return;
             const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
             source?.setData(data);
-            const missing = selectedChunks.length - cacheHits - networkHits;
             const cacheLabel = `${cacheHits} helyi / ${networkHits} hálózati chunk`;
             setStatus(missing === 0
-              ? `Országos útvonalak: ${data.features.length} útvonal • ${cacheLabel}${viewCacheSaved ? ' • nézet mentve' : ''}`
+              ? `Térképrész útvonalai: ${data.features.length} útvonal • ${cacheLabel}${viewCacheSaved ? ' • nézet mentve' : ''}`
               : `Részleges offline útvonalnézet: ${data.features.length} útvonal • ${missing} chunk hiányzik`);
             return;
           }
