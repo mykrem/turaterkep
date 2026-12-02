@@ -32,9 +32,7 @@ The archive is first written to a temporary filename. The existing published pac
 
 ## Publish to the running API
 
-The API container uses the named Docker volume `turaterkep-data`, mounted at `/data`. Copy the archive into `/data/packages/{iso2}.pmtiles` inside that volume, then refresh the Offline maps panel. The endpoint automatically lists files that exist.
-
-If you build directly on the same host, use a bind mount for `/data` instead of the named volume, or copy the generated file into the named volume. Do not copy country archives into the Git repository.
+The Compose deployment bind-mounts the host `./data` directory at `/data` in the API container. The script's default output directory is `./data/packages`, so a completed archive is immediately visible to the API. Refresh the Offline maps panel after the build. Do not copy country archives into the Git repository.
 
 ## Compatibility and attribution
 
