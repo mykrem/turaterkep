@@ -176,3 +176,6 @@ Navigation now attempts to reconstruct continuous route chains from OSM way-memb
 
 
 The selected route can be fetched as a complete OSM relation independently of the current map viewport. For indexed offline country packages, the builder stores each complete relation in every spatial grid cell touched by its bounding box, allowing the client to reuse the full geometry from an already downloaded chunk. Online navigation requests the complete relation from the backend. OSM relation member ordering is not guaranteed to represent a continuous walking sequence, so distance progress remains a geometric estimate and the app does not claim turn-by-turn directions or authoritative destination detection.
+
+
+When relation geometry contains disconnected components after endpoint reconstruction, GPS progress and remaining distance are explicitly local to the nearest component. The navigation panel labels these values accordingly and suppresses endpoint-arrival detection, preventing a disconnected fragment from being mistaken for the route finish.
