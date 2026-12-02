@@ -399,3 +399,34 @@ def test_country_route_chunk_can_finish_against_previous_index_version(tmp_path,
 
     assert response.status_code == 200
     assert response.json()["features"][0]["id"] == "Old version trail"
+
+
+def test_country_route_chunk_returns_conflict_when_requested_snapshot_was_pruned(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    active_dir = package_dir / "hu.routes.active.d"
+    active_dir.mkdir()
+    active_index = {
+        "format": "tura-route-grid-v1",
+        "directory": active_dir.name,
+        "chunks": [],
+    }
+    raw_index = json.dumps(active_index, separators=(",", ":")).encode()
+    (active_dir / "index.json").write_bytes(raw_index)
+    (package_dir / "hu.routes.index.json").write_bytes(raw_index)
+    (package_dir / "hu.routes.index.json.sha256").write_text(
+        f"{hashlib.sha256(raw_index).hexdigest()}  hu.routes.index.json\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    response = TestClient(app).get(
+        "/api/offline/countries/hu/route-chunks/18:47",
+        params={"index_sha256": "a" * 64},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Requested route package version is no longer available"
