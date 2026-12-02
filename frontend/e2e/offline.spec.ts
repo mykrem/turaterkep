@@ -56,7 +56,10 @@ test('offline route data persists and PMTiles ranges work without network', asyn
 
   await page.getByRole('button', { name: 'PMTiles csomag letöltése' }).click();
   await expect(page.locator('#result')).toContainText('"downloaded":true');
+  await expect(page.locator('#result')).toContainText('"interrupted":true');
+  await expect(page.locator('#result')).toContainText('"resumed":true');
   await expect(page.locator('#result')).toContainText('"size":4194432');
+  await expect(page.locator('#result')).toContainText('"resumedRanges":["bytes=4194304-4194431"]');
 
   await page.getByRole('button', { name: 'Service worker regisztrálása' }).click();
   await expect(page.locator('#result')).toContainText('"registered":true');
