@@ -183,3 +183,16 @@ python3 scripts/verify-country-package.py data/packages --country hu --routes-on
 The Hungary convenience builder runs the appropriate validation mode automatically after generation.
 
 The deployment health-check runs this validator automatically when `data/packages/hu.pmtiles` is present. If the Hungary package is absent, the health-check reports that fact without treating an otherwise healthy application as failed.
+
+
+## Transfer the validated Hungary package to a Raspberry Pi
+
+After generating and validating the Hungary package on a workstation, update the repository checkout on the Raspberry Pi so it contains the same validator and deployment script. Then transfer the package over SSH:
+
+```sh
+bash scripts/deploy-hungary-packages.sh pi@raspberrypi /opt/turaterkep
+```
+
+The destination directory must be an absolute path. The script validates the local package, stages only the active PMTiles archive and current immutable route snapshot, transfers them with rsync, validates the staged copy on the Pi, then publishes the chunk directory before atomically replacing the active route index. It takes the same route-package lock as the builder and retention utility. Older immutable route versions are preserved so in-flight clients can finish.
+
+Requirements: SSH key-based access, `rsync`, Python 3 and the current repository checkout on the Pi. The script does not install Docker, start containers, or create a release. After transfer, run `bash scripts/health-check.sh` from the Pi checkout.
