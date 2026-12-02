@@ -40,6 +40,21 @@ esac
 DOCKER
 chmod +x "$TEMP_ROOT/bin/docker"
 
+REAL_MV="$(command -v mv)"
+export REAL_MV
+cat > "$TEMP_ROOT/bin/mv" <<'MV'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+destination="${@: -1}"
+source="${@: -2:1}"
+if [[ "${FAKE_MV_FAIL_CHECKSUM:-0}" == "1" && "$destination" == "$PACKAGE_DIR/hu.pmtiles.sha256" && "$source" == *".build."* && ! -e "$FAKE_MV_MARKER" ]]; then
+  : > "$FAKE_MV_MARKER"
+  exit 88
+fi
+exec "$REAL_MV" "$@"
+MV
+chmod +x "$TEMP_ROOT/bin/mv"
+
 export PATH="$TEMP_ROOT/bin:$PATH"
 export PACKAGE_DIR="$TEMP_ROOT/packages"
 
@@ -63,4 +78,12 @@ fi
 cmp "$TEMP_ROOT/good.pmtiles" "$PACKAGE_DIR/hu.pmtiles"
 cmp "$TEMP_ROOT/good.sha256" "$PACKAGE_DIR/hu.pmtiles.sha256"
 
-echo "OK: sikertelen és hibás build esetén a korábbi offline térkép változatlan marad."
+export FAKE_MV_MARKER="$TEMP_ROOT/mv-failed-once"
+if FAKE_MV_FAIL_CHECKSUM=1 bash "$ROOT_DIR/scripts/build-country-package.sh" hu hungary 512m; then
+  echo "A szándékosan hibás checksum-publikálásnak hibával kell leállnia." >&2
+  exit 1
+fi
+cmp "$TEMP_ROOT/good.pmtiles" "$PACKAGE_DIR/hu.pmtiles"
+cmp "$TEMP_ROOT/good.sha256" "$PACKAGE_DIR/hu.pmtiles.sha256"
+
+echo "OK: sikertelen build, hibás kimenet és félbeszakadt publikálás esetén a korábbi offline térkép változatlan marad."
