@@ -136,6 +136,11 @@ index = {
 }
 with open(index_path, "w", encoding="utf-8") as handle:
     json.dump(index, handle, ensure_ascii=False, separators=(",", ":"))
+# Store the exact same immutable index beside its chunk files. This lets
+# in-flight browser requests finish against the version they originally loaded.
+with open(os.path.join(output_dir, "index.json"), "wb") as handle:
+    with open(index_path, "rb") as source_handle:
+        handle.write(source_handle.read())
 print(f"Útvonalrelációk: {route_count}; térbeli chunkok: {len(chunks)}")
 print(f"Index mérete: {os.path.getsize(index_path)} byte")
 PY
