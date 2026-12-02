@@ -65,7 +65,11 @@ Use `--routes-only` to skip Planetiler. Transfer the resulting package to the Pi
 
 ## Published container images
 
-The Compose file uses versioned GHCR images. The installer prefers those prebuilt multi-architecture images; until a matching tag is published it falls back to building from source on the Pi. The release workflow publishes `linux/amd64` and `linux/arm64` images only after validation succeeds.
+The Compose file uses versioned GHCR images. The installer prefers those prebuilt multi-architecture images; until a matching tag is published it falls back to building from source on the Pi. The release workflow publishes `linux/amd64` and `linux/arm64` images only after validation succeeds, then logs out and verifies that both images can be pulled anonymously.
+
+For the one-line installer to work without a registry login, both GitHub Container Registry packages (`frontend` and `backend`) must have **Public** visibility. On the first publication, if the anonymous-pull verification fails, open the repository owner's GitHub profile → Packages → select each Túratérkép package → Package settings → Change visibility → Public, then rerun the release workflow. The release itself is withheld until anonymous pulls succeed.
+
+The release validation uses `npm ci` so the frontend release build follows the committed lockfile rather than resolving potentially newer dependency versions.
 
 ## Operational limitations
 
