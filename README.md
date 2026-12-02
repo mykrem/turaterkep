@@ -167,3 +167,8 @@ CI installs Chromium, builds the frontend, and runs the browser integration suit
 ## GPS track recording
 
 The map can record a hike using the device's browser geolocation API. Recording works without a network connection when the app is installed or served over HTTPS and location permission is granted. GPS fixes with accuracy worse than 50 metres are ignored; points are saved incrementally in IndexedDB so a reload or temporary loss of connectivity does not discard the recorded track. An unfinished recording is restored as paused on the next app launch and can be resumed. Completed tracks can be exported as GPX 1.1 files. Track data remains on the device; the app does not upload it to the server. Browser geolocation requires a secure context and suitable device GPS/location services.
+
+
+## GPS route navigation
+
+Select a loaded hiking route by clicking its line on the map, then open the navigation panel and start GPS guidance. The app snaps each sufficiently accurate GPS fix to the nearest segment of the selected LineString or MultiLineString, estimates progress and remaining distance along the stored geometry, and displays the lateral distance from the route. An off-route warning is raised only after three consecutive fixes more than 50 metres away to reduce GPS-jitter alerts. The selected route geometry and the matching logic are local, so guidance can continue offline after the route has been loaded or cached. This is route-following guidance, not turn-by-turn navigation: OSM hiking relation member order is not guaranteed to represent a reliable sequence of walking instructions, so the app does not invent upcoming turns.
