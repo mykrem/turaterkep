@@ -194,7 +194,7 @@ export default function App() {
   const [routesVisible, setRoutesVisible] = useState(true);
   const [officialVisible, setOfficialVisible] = useState(true);
   const [status, setStatus] = useState('Térkép betöltése…');
-  const [panel, setPanel] = useState<'layers' | 'offline' | 'track' | null>(null);
+  const [panel, setPanel] = useState<'layers' | 'offline' | 'track' | 'navigation' | null>(null);
   const [packages, setPackages] = useState<CountryPackage[]>([]);
   const [installed, setInstalled] = useState<OfflinePackageMeta[]>([]);
   const [downloads, setDownloads] = useState<Record<string, DownloadState>>({});
