@@ -48,7 +48,13 @@ fi
 BUILD_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 LOCAL_STAGE="$(mktemp -d)"
 REMOTE_STAGE="$REMOTE_DIR/data/packages/.hu-deploy-$BUILD_ID"
-cleanup() { rm -rf "$LOCAL_STAGE"; }
+REMOTE_STAGE_CREATED=false
+cleanup() {
+  rm -rf "$LOCAL_STAGE"
+  if [[ "$REMOTE_STAGE_CREATED" == true ]]; then
+    ssh "$REMOTE" "rm -rf -- '$REMOTE_STAGE'" >/dev/null 2>&1 || true
+  fi
+}
 trap cleanup EXIT
 
 cp "$PACKAGE_DIR/hu.pmtiles" "$PACKAGE_DIR/hu.pmtiles.sha256" "$LOCAL_STAGE/"
@@ -56,8 +62,12 @@ cp "$INDEX" "$LOCAL_STAGE/hu.routes.index.json"
 cp "$INDEX.sha256" "$LOCAL_STAGE/hu.routes.index.json.sha256"
 cp -a "$PACKAGE_DIR/$VERSION_DIR" "$LOCAL_STAGE/"
 
+echo "Távoli előellenőrzés: $REMOTE"
+ssh "$REMOTE" "command -v python3 >/dev/null && command -v flock >/dev/null && test -s '$REMOTE_DIR/scripts/verify-country-package.py' && test -d '$REMOTE_DIR'"
+
 echo "Távoli előkészítés: $REMOTE:$REMOTE_STAGE"
 ssh "$REMOTE" "mkdir -p '$REMOTE_STAGE' '$REMOTE_DIR/data/packages'"
+REMOTE_STAGE_CREATED=true
 rsync --archive --delete "$LOCAL_STAGE/" "$REMOTE:$REMOTE_STAGE/"
 
 ssh "$REMOTE" "python3 '$REMOTE_DIR/scripts/verify-country-package.py' '$REMOTE_STAGE' --country hu"
@@ -68,6 +78,7 @@ PROJECT_DIR="$1"
 STAGE_DIR="$2"
 TARGET_DIR="$PROJECT_DIR/data/packages"
 mkdir -p "$TARGET_DIR"
+trap 'rm -rf -- "$STAGE_DIR"' EXIT
 
 # Coordinate with the route builder and retention job.
 exec 9>"$TARGET_DIR/.route-package.lock"
@@ -103,5 +114,6 @@ rmdir "$STAGE_DIR"
 echo "A magyar offline térkép és útvonalindex publikálva."
 REMOTE_SCRIPT
 
+REMOTE_STAGE_CREATED=false
 echo "Sikeres átvitel és távoli integritásellenőrzés."
 echo "A távoli alkalmazás adatait frissítetted; futó stack esetén ellenőrizd: cd '$REMOTE_DIR' && bash scripts/health-check.sh"
