@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 APP_DIR = Path(__file__).resolve().parent
@@ -135,11 +135,54 @@ async def offline_countries() -> dict[str, Any]:
 
 
 @app.get("/api/offline/countries/{country_code}/download")
-async def download_country(country_code: str) -> FileResponse:
+async def download_country(country_code: str, request: Request) -> StreamingResponse:
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
     file = (PACKAGE_DIR / f"{code}.pmtiles").resolve()
     if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
         raise HTTPException(404, "Offline package is not available for this country")
-    return FileResponse(file, media_type="application/vnd.pmtiles", filename=f"{code}.pmtiles")
+
+    size = file.stat().st_size
+    modified = file.stat().st_mtime_ns
+    etag = f'"{size:x}-{modified:x}"'
+    range_header = request.headers.get("range")
+    start, end, status_code = 0, size - 1, 200
+    if range_header:
+        import re
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+        if not match or (not match.group(1) and not match.group(2)):
+            raise HTTPException(416, "Invalid byte range", headers={"Content-Range": f"bytes */{size}"})
+        if not match.group(1):
+            suffix = int(match.group(2))
+            start = max(0, size - suffix)
+        else:
+            start = int(match.group(1))
+            if match.group(2):
+                end = int(match.group(2))
+        if start >= size or start > end:
+            raise HTTPException(416, "Requested range is not satisfiable", headers={"Content-Range": f"bytes */{size}"})
+        end = min(end, size - 1)
+        status_code = 206
+
+    async def stream_file():
+        with file.open("rb") as handle:
+            handle.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                block = handle.read(min(1024 * 1024, remaining))
+                if not block:
+                    break
+                remaining -= len(block)
+                yield block
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(end - start + 1),
+        "Content-Disposition": f'attachment; filename="{code}.pmtiles"',
+        "ETag": etag,
+        "Cache-Control": "public, max-age=3600",
+    }
+    if status_code == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return StreamingResponse(stream_file(), status_code=status_code, media_type="application/vnd.pmtiles", headers=headers)
