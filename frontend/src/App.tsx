@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl, { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import { PMTiles, Protocol } from 'pmtiles';
-import { ArrivalState, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateArrivalState, updateOffRouteState } from './navigation';
+import { ArrivalState, connectRouteSegments, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateArrivalState, updateOffRouteState } from './navigation';
 import {
   deleteOfflinePackage,
   downloadCountryPackage,
@@ -562,7 +562,8 @@ export default function App() {
 
     const cachedFullRoute = fullRouteDataRef.current.get(id);
     if (cachedFullRoute) {
-      setSelectedRoute(cachedFullRoute);
+      const connectedRoute = { ...cachedFullRoute, geometry: connectRouteSegments(cachedFullRoute.geometry) };
+      setSelectedRoute(connectedRoute);
       setStatus('Teljes útvonal betöltve: ' + (cachedFullRoute.properties?.name || 'Névtelen túraútvonal'));
       return;
     }
@@ -581,7 +582,8 @@ export default function App() {
       );
       if (!fullRoute?.geometry) throw new Error('A teljes útvonalgeometria hiányzik.');
       fullRouteDataRef.current.set(id, fullRoute);
-      setSelectedRoute(fullRoute);
+      const connectedRoute = { ...fullRoute, geometry: connectRouteSegments(fullRoute.geometry) };
+      setSelectedRoute(connectedRoute);
       setStatus('Teljes útvonal betöltve: ' + (fullRoute.properties?.name || 'Névtelen túraútvonal'));
     } catch {
       setStatus('A teljes útvonal nem tölthető be; a látható térképrészlet marad kijelölve.');
