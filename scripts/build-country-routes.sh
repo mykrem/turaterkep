@@ -17,27 +17,37 @@ fi
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PACKAGE_DIR="${PACKAGE_DIR:-$ROOT_DIR/data/packages}"
 OVERPASS_URL="${OVERPASS_URL:-https://overpass-api.de/api/interpreter}"
+GRID_DEGREES="${GRID_DEGREES:-1}"
 mkdir -p "$PACKAGE_DIR"
 TEMP_JSON="$(mktemp)"
-TEMP_GEOJSON="$PACKAGE_DIR/$ISO2.routes.building.geojson"
-FINAL_GEOJSON="$PACKAGE_DIR/$ISO2.routes.geojson"
-trap 'rm -f "$TEMP_JSON" "$TEMP_GEOJSON"' EXIT
+TEMP_DIR="$PACKAGE_DIR/.$ISO2.routes.building"
+FINAL_DIR="$PACKAGE_DIR/$ISO2.routes.d"
+TEMP_INDEX="$PACKAGE_DIR/$ISO2.routes.index.building.json"
+trap 'rm -f "$TEMP_JSON" "$TEMP_INDEX"; rm -rf "$TEMP_DIR"' EXIT
 
 QUERY="[out:json][timeout:180];area[\"ISO3166-1\"=\"$AREA_CODE\"][admin_level=2]->.country;relation[\"route\"=\"hiking\"](area.country);out geom;"
 echo "Túraútvonalak lekérése: $AREA_CODE"
 curl --fail --location --retry 3 --retry-delay 5 --max-time 240 \
-  --user-agent "TuraTerkep/0.3 (offline hiking route package builder)" \
+  --user-agent "TuraTerkep/0.4 (offline hiking route package builder)" \
   --data-urlencode "data=$QUERY" "$OVERPASS_URL" --output "$TEMP_JSON"
 
-python3 - "$TEMP_JSON" "$TEMP_GEOJSON" <<'PY'
+python3 - "$TEMP_JSON" "$TEMP_DIR" "$TEMP_INDEX" "$GRID_DEGREES" <<'PY'
+import hashlib
 import json
+import math
+import os
 import sys
 
-source, destination = sys.argv[1:3]
+source, output_dir, index_path, grid_arg = sys.argv[1:5]
+grid = float(grid_arg)
+if not math.isfinite(grid) or grid <= 0 or grid > 10:
+    raise SystemExit("GRID_DEGREES must be > 0 and <= 10")
+os.makedirs(output_dir, exist_ok=True)
 with open(source, encoding="utf-8") as handle:
     payload = json.load(handle)
 
-features = []
+cells = {}
+route_count = 0
 for relation in payload.get("elements", []):
     if relation.get("type") != "relation":
         continue
@@ -55,6 +65,7 @@ for relation in payload.get("elements", []):
         "official_verified_at": "",
     }
     lines = []
+    all_points = []
     for member in relation.get("members", []):
         if member.get("type") != "way":
             continue
@@ -65,24 +76,72 @@ for relation in payload.get("elements", []):
         ]
         if len(coordinates) >= 2:
             lines.append(coordinates)
-    if lines:
-        features.append({
-            "type": "Feature",
-            "id": str(relation.get("id")),
-            "properties": properties,
-            "geometry": {"type": "MultiLineString", "coordinates": lines},
-        })
+            all_points.extend(coordinates)
+    if not lines:
+        continue
+    route_count += 1
+    min_lon = min(point[0] for point in all_points)
+    max_lon = max(point[0] for point in all_points)
+    min_lat = min(point[1] for point in all_points)
+    max_lat = max(point[1] for point in all_points)
+    x0 = math.floor(min_lon / grid)
+    x1 = math.floor(max_lon / grid)
+    y0 = math.floor(min_lat / grid)
+    y1 = math.floor(max_lat / grid)
+    feature = {
+        "type": "Feature",
+        "id": str(relation.get("id")),
+        "properties": properties,
+        "geometry": {"type": "MultiLineString", "coordinates": lines},
+    }
+    # The complete relation is indexed into every grid cell touched by its bbox.
+    # The API clips it to the requested viewport after loading only intersecting cells.
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            key = (x, y)
+            cells.setdefault(key, {})[str(relation.get("id"))] = feature
 
-if not features:
+chunks = []
+for (x, y), feature_map in sorted(cells.items(), key=lambda item: (item[0][1], item[0][0])):
+    west, south = x * grid, y * grid
+    east, north = west + grid, south + grid
+    filename = f"g{x}_{y}.geojson"
+    path = os.path.join(output_dir, filename)
+    raw = json.dumps(
+        {"type": "FeatureCollection", "features": list(feature_map.values())},
+        ensure_ascii=False, separators=(",", ":"),
+    ).encode("utf-8")
+    with open(path, "wb") as handle:
+        handle.write(raw)
+    chunks.append({
+        "id": f"{x}:{y}", "file": filename,
+        "west": west, "south": south, "east": east, "north": north,
+        "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+        "feature_count": len(feature_map),
+    })
+
+if not chunks:
     raise SystemExit("Nem érkezett megjeleníthető túraútvonal; a régi csomag változatlan marad.")
 
-collection = {"type": "FeatureCollection", "features": features}
-with open(destination, "w", encoding="utf-8") as handle:
-    json.dump(collection, handle, ensure_ascii=False, separators=(",", ":"))
-print(f"GeoJSON szakaszok: {len(features)}")
+index = {
+    "format": "tura-route-grid-v1",
+    "country": os.path.basename(index_path).split(".")[0],
+    "grid_degrees": grid,
+    "route_count": route_count,
+    "chunk_count": len(chunks),
+    "chunks": chunks,
+}
+with open(index_path, "w", encoding="utf-8") as handle:
+    json.dump(index, handle, ensure_ascii=False, separators=(",", ":"))
+print(f"Útvonalrelációk: {route_count}; térbeli chunkok: {len(chunks)}")
+print(f"Index mérete: {os.path.getsize(index_path)} byte")
 PY
 
-mv -f "$TEMP_GEOJSON" "$FINAL_GEOJSON"
-(cd "$PACKAGE_DIR" && sha256sum "$ISO2.routes.geojson" > "$ISO2.routes.geojson.sha256")
-echo "Kész: $FINAL_GEOJSON"
-echo "SHA-256: $(cut -d ' ' -f 1 "$FINAL_GEOJSON.sha256")"
+# Publish the new index last; readers continue using the previous index until then.
+rm -rf "$FINAL_DIR"
+mv "$TEMP_DIR" "$FINAL_DIR"
+mv -f "$TEMP_INDEX" "$PACKAGE_DIR/$ISO2.routes.index.json"
+(cd "$PACKAGE_DIR" && sha256sum "$ISO2.routes.index.json" > "$ISO2.routes.index.json.sha256")
+echo "Kész: $PACKAGE_DIR/$ISO2.routes.index.json"
+echo "Chunk könyvtár: $FINAL_DIR"
+echo "Megjegyzés: a régi egybefüggő GeoJSON-csomag kompatibilitási tartalékként megmarad."
