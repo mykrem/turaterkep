@@ -74,6 +74,12 @@ export default function App() {
   const mapRef = useRef<MapLibreMap | null>(null);
   const routeDataRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>>({ type: 'FeatureCollection', features: [] });
   const downloadControllers = useRef<Record<string, AbortController>>({});
+  const routeRequestRef = useRef<AbortController | null>(null);
+  const routeRequestIdRef = useRef(0);
+  const routeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const routeLoadEnabledRef = useRef(false);
+  const offlineCountryRef = useRef<string | null>(null);
+  const mapReadyRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
   const [routesVisible, setRoutesVisible] = useState(true);
   const [officialVisible, setOfficialVisible] = useState(true);
@@ -85,6 +91,30 @@ export default function App() {
   const [packagesLoading, setPackagesLoading] = useState(false);
   const [packageError, setPackageError] = useState('');
   const [offlineCountry, setOfflineCountry] = useState<string | null>(null);
+  offlineCountryRef.current = offlineCountry;
+  mapReadyRef.current = mapReady;
+
+  function cancelRouteLoad() {
+    if (routeDebounceRef.current !== null) {
+      clearTimeout(routeDebounceRef.current);
+      routeDebounceRef.current = null;
+    }
+    routeRequestIdRef.current += 1;
+    routeRequestRef.current?.abort();
+    routeRequestRef.current = null;
+  }
+
+  function scheduleRouteLoad(delay = 280) {
+    if (!routeLoadEnabledRef.current) return;
+    if (routeDebounceRef.current !== null) clearTimeout(routeDebounceRef.current);
+    routeRequestIdRef.current += 1;
+    routeRequestRef.current?.abort();
+    routeRequestRef.current = null;
+    routeDebounceRef.current = setTimeout(() => {
+      routeDebounceRef.current = null;
+      void loadRoutes(false);
+    }, delay);
+  }
 
   function addRouteLayers(map: MapLibreMap) {
     if (!map.getSource('hiking-routes')) {
@@ -128,7 +158,9 @@ export default function App() {
     map.on('error', event => {
       if (event.error) setStatus('Térképhiba: ' + event.error.message);
     });
+    map.on('moveend', () => scheduleRouteLoad());
     return () => {
+      cancelRouteLoad();
       map.remove();
       maplibregl.removeProtocol('pmtiles');
       mapRef.current = null;
@@ -207,6 +239,7 @@ export default function App() {
     const map = mapRef.current;
     if (!map) return;
     try {
+      cancelRouteLoad();
       routeDataRef.current = { type: 'FeatureCollection', features: [] };
       const archiveUrl = new URL(`/offline-packages/${code}.pmtiles`, window.location.origin).toString();
       const archive = new PMTiles(archiveUrl);
@@ -215,6 +248,7 @@ export default function App() {
       const routeMessage = 'Az útvonalak nézetenként, igény szerint töltődnek be; a korábban megnyitott területek offline gyorsítótárból is elérhetők.';
       map.setStyle(offlineStyle(archiveUrl));
       map.once('style.load', () => map.flyTo({ center: [header.centerLon, header.centerLat], zoom: Math.max(5, Math.min(9, header.maxZoom - 3)) }));
+      offlineCountryRef.current = code;
       setOfflineCountry(code);
       setPanel(null);
       setStatus(`Offline térkép: ${countryNames.of(code.toUpperCase()) ?? code.toUpperCase()} • ${routeMessage}`);
@@ -226,14 +260,28 @@ export default function App() {
   function restoreOnlineMap() {
     const map = mapRef.current;
     if (!map) return;
-    map.setStyle(onlineStyle);
+    cancelRouteLoad();
+    routeDataRef.current = { type: 'FeatureCollection', features: [] };
+    offlineCountryRef.current = null;
     setOfflineCountry(null);
+    map.setStyle(onlineStyle);
+    if (routeLoadEnabledRef.current) {
+      map.once('style.load', () => scheduleRouteLoad(120));
+    }
     setStatus('Online térkép • OpenStreetMap');
   }
 
-  async function loadRoutes() {
+  async function loadRoutes(manual = true) {
+    if (manual) routeLoadEnabledRef.current = true;
     const map = mapRef.current;
-    if (!map || !mapReady) return;
+    if (!map || !mapReadyRef.current) return;
+
+    const requestId = ++routeRequestIdRef.current;
+    routeRequestRef.current?.abort();
+    const controller = new AbortController();
+    routeRequestRef.current = controller;
+    const isCurrent = () => requestId === routeRequestIdRef.current && !controller.signal.aborted;
+    const country = offlineCountryRef.current;
     const b = map.getBounds();
     const bounds = {
       south: b.getSouth(),
@@ -247,12 +295,55 @@ export default function App() {
       north: bounds.north.toFixed(5),
       east: bounds.east.toFixed(5),
     });
-    if (offlineCountry) {
-      setStatus('Az ország útvonalainak lekérése a látható térképterülethez…');
+
+    try {
+      if (country) {
+        setStatus('Az ország útvonalainak lekérése a látható térképterülethez…');
+        try {
+          const response = await fetch(`/api/offline/countries/${country}/routes?${params.toString()}`, {
+            signal: controller.signal,
+          });
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
+          if (!isCurrent()) return;
+          routeDataRef.current = data;
+          let cacheSaved = true;
+          try {
+            await saveRouteCache(bounds, data);
+          } catch {
+            cacheSaved = false;
+          }
+          if (!isCurrent()) return;
+          const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
+          source?.setData(data);
+          setStatus(`Offline országútvonalak: ${data.features.length} útvonal a látható területen${cacheSaved ? ' • nézet mentve' : ''}`);
+        } catch {
+          if (!isCurrent()) return;
+          const cached = await getCachedRoutes(bounds);
+          if (!isCurrent()) return;
+          if (cached) {
+            routeDataRef.current = cached as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
+            const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
+            source?.setData(routeDataRef.current);
+            setStatus(`Mentett offline útvonalnézet: ${cached.features.length} útvonal`);
+          } else {
+            setStatus('Ehhez a térképterülethez nincs mentett útvonaladat. Internetkapcsolattal töltsd be először ezt a nézetet.');
+          }
+        }
+        return;
+      }
+
+      setStatus('Túraútvonalak lekérése a saját API-ról…');
       try {
-        const response = await fetch(`/api/offline/countries/${offlineCountry}/routes?${params.toString()}`);
-        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const response = await fetch('/api/routes?' + params.toString(), {
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          const detail = await response.json().catch(() => null);
+          throw new Error(detail?.detail ?? 'HTTP ' + response.status);
+        }
         const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
+        if (!isCurrent()) return;
         routeDataRef.current = data;
         let cacheSaved = true;
         try {
@@ -260,55 +351,29 @@ export default function App() {
         } catch {
           cacheSaved = false;
         }
+        if (!isCurrent()) return;
         const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
         source?.setData(data);
-        setStatus(`Offline országútvonalak: ${data.features.length} útvonal a látható területen${cacheSaved ? ' • nézet mentve' : ''}`);
+        const officialCount = data.features.filter(feature => feature.properties?.official).length;
+        setStatus(cacheSaved
+          ? `Betöltve: ${data.features.length} útvonal, ebből ${officialCount} hivatalos • offline mentés frissítve`
+          : `Betöltve: ${data.features.length} útvonal, ebből ${officialCount} hivatalos • offline mentés tárhelyhiány miatt kimaradt`);
       } catch {
+        if (!isCurrent()) return;
         const cached = await getCachedRoutes(bounds);
+        if (!isCurrent()) return;
         if (cached) {
           routeDataRef.current = cached as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
           const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
           source?.setData(routeDataRef.current);
-          setStatus(`Mentett offline útvonalnézet: ${cached.features.length} útvonal`);
+          const officialCount = routeDataRef.current.features.filter(feature => feature.properties?.official).length;
+          setStatus(`Offline útvonaladatok: ${routeDataRef.current.features.length} útvonal, ebből ${officialCount} hivatalos • mentett nézet`);
         } else {
-          setStatus('Ehhez a térképterülethez nincs mentett útvonaladat. Internetkapcsolattal töltsd be először ezt a nézetet.');
+          setStatus('Az útvonalak nem érhetők el ehhez a nézethez offline módban. Korábban töltsd be ezt a területet internetkapcsolattal.');
         }
       }
-      return;
-    }
-    setStatus('Túraútvonalak lekérése a saját API-ról…');
-    try {
-      const response = await fetch('/api/routes?' + params.toString());
-      if (!response.ok) {
-        const detail = await response.json().catch(() => null);
-        throw new Error(detail?.detail ?? 'HTTP ' + response.status);
-      }
-      const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
-      routeDataRef.current = data;
-      let cacheSaved = true;
-      try {
-        await saveRouteCache(bounds, data);
-      } catch {
-        cacheSaved = false;
-      }
-      const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
-      source?.setData(data);
-      const officialCount = data.features.filter(feature => feature.properties?.official).length;
-      setStatus(cacheSaved
-        ? `Betöltve: ${data.features.length} szakasz, ebből ${officialCount} hivatalos • offline mentés frissítve`
-        : `Betöltve: ${data.features.length} szakasz, ebből ${officialCount} hivatalos • offline mentés tárhelyhiány miatt kimaradt`);
-    } catch (error) {
-      try {
-        const cached = await getCachedRoutes(bounds);
-        if (!cached) throw error;
-        routeDataRef.current = cached as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
-        const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
-        source?.setData(routeDataRef.current);
-        const officialCount = routeDataRef.current.features.filter(feature => feature.properties?.official).length;
-        setStatus(`Offline útvonaladatok: ${routeDataRef.current.features.length} szakasz, ebből ${officialCount} hivatalos • mentett nézet`);
-      } catch {
-        setStatus('Az útvonalak nem érhetők el ehhez a nézethez offline módban. Korábban töltsd be ezt a területet internetkapcsolattal.');
-      }
+    } finally {
+      if (routeRequestRef.current === controller) routeRequestRef.current = null;
     }
   }
 
@@ -328,7 +393,7 @@ export default function App() {
         {panel === 'layers' ? <div className="panel-content">
           <label className="toggle-row"><span><b>Egyéb OSM túraútvonalak</b><small>Nem hitelesített route=hiking relációk</small></span><input type="checkbox" checked={routesVisible} onChange={e => setRoutesVisible(e.target.checked)} /></label>
           <label className="toggle-row"><span><b>Hivatalos útvonalak</b><small>Forrással igazolt útvonalak</small></span><input type="checkbox" checked={officialVisible} onChange={e => setOfficialVisible(e.target.checked)} /></label>
-          <button className="primary-button" onClick={loadRoutes} disabled={!mapReady}>Útvonalak betöltése ezen a területen</button>
+          <button className="primary-button" onClick={() => loadRoutes()} disabled={!mapReady}>Útvonalak betöltése ezen a területen</button>
           <p className="note">A hivatalos réteg csak a backend hitelesített útvonal-nyilvántartásában szereplő OSM-relációkat emeli ki. A nyilvántartás kezdetben üres.</p>
         </div> : <div className="panel-content">
           <div className="offline-icon">⇩</div><b>Letöltött országcsomagok</b>
