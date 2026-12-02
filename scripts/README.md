@@ -145,3 +145,14 @@ bash scripts/build-hungary-packages.sh
 ```
 
 This creates the Hungary PMTiles basemap and spatially indexed hiking route package. To build only route data, use `--routes-only`. Planetiler's default heap is 3 GiB; override with `PLANETILER_HEAP`. Copy the completed `data/packages/hu*` artifacts to the Pi's `data/packages/` directory. The helper does not run automatically during installation.
+
+
+## Release preflight
+
+Run before creating a release tag:
+
+```sh
+bash scripts/pre-release-check.sh
+```
+
+The script verifies the VERSION and CHANGELOG entries, required deployment files, Docker Compose configuration, shell script syntax and the Python maintenance utility. The GitHub release workflow runs this preflight before running tests and publishing images.
