@@ -116,3 +116,32 @@ Options: `--country hu`, `--keep N`, `--max-versions N`, `--max-country-bytes N`
 ### Optional systemd timer
 
 The opt-in weekly service and timer are in `scripts/systemd/`. Edit `turaterkep-route-cleanup.service` to use the deployment's actual checkout path and service account. The route builder and timer service must run as the same account to share the lock. Installation steps are documented in the root README. The timer is not enabled automatically.
+
+
+## Raspberry Pi installer and checks
+
+From the repository root on Debian 12 ARM64:
+
+```sh
+sudo bash scripts/install-raspberry-pi.sh --install-docker
+```
+
+The installer uses Docker's signed Debian APT repository, creates `.env` from the example only when it does not exist, prepares persistent directories, and validates Compose. It does not overwrite existing configuration. To build and start from the checked-out source, add `--start`. To pull a published release instead, set `TURATERKEP_VERSION` in `.env` and use `--pull-images`. Do not use image-pull mode until that tag has actually been published.
+
+After deployment, run:
+
+```sh
+bash scripts/health-check.sh
+```
+
+The check validates frontend HTTP, backend health, and the offline country catalogue. It reports when the Hungary package is not yet installed.
+
+## Hungary package convenience command
+
+On a workstation/server with sufficient RAM and disk:
+
+```sh
+bash scripts/build-hungary-packages.sh
+```
+
+This creates the Hungary PMTiles basemap and spatially indexed hiking route package. To build only route data, use `--routes-only`. Planetiler's default heap is 3 GiB; override with `PLANETILER_HEAP`. Copy the completed `data/packages/hu*` artifacts to the Pi's `data/packages/` directory. The helper does not run automatically during installation.
