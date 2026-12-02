@@ -158,6 +158,7 @@ async def offline_countries() -> dict[str, Any]:
             "download_url": f"/api/offline/countries/{code}/download",
             "routes_size_bytes": route_source_file.stat().st_size if route_source_file.is_file() else None,
             "routes_sha256": route_checksum,
+            "routes_version": route_checksum if route_index_file.is_file() and route_checksum else None,
             "routes_download_url": f"/api/offline/countries/{code}/routes" if route_checksum else None,
             "routes_indexed": route_index_file.is_file() and route_checksum is not None,
         })
@@ -344,7 +345,7 @@ async def download_country_route_index(country_code: str) -> Response:
     return Response(
         content=raw,
         media_type="application/json",
-        headers={"X-Content-SHA256": digest, "Cache-Control": "no-cache"},
+        headers={"X-Content-SHA256": digest, "ETag": f'"{digest}"', "Cache-Control": "no-cache"},
     )
 
 
