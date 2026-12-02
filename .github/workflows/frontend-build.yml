@@ -34,6 +34,10 @@ jobs:
       - name: Install backend dependencies
         working-directory: backend
         run: pip install -r requirements-dev.txt
+      - name: Validate maintenance scripts
+        run: |
+          python -m py_compile scripts/cleanup-route-versions.py
+          bash -n scripts/build-country-routes.sh
       - name: Run backend tests
         working-directory: backend
         run: pytest -q
