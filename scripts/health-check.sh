@@ -15,17 +15,17 @@ if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || ((PORT < 1 || PORT > 65535)); then
   exit 1
 fi
 
-echo "[1/4] Compose szolgáltatások"
+echo "[1/5] Compose szolgáltatások"
 docker compose ps
 
-echo "[2/4] Frontend HTTP"
+echo "[2/5] Frontend HTTP"
 curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:$PORT/" >/dev/null
 echo "Frontend válaszol a(z) $PORT porton."
 
-echo "[3/4] Backend health"
+echo "[3/5] Backend health"
 docker compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read().decode())"
 
-echo "[4/4] Offline országkatalógus"
+echo "[4/5] Offline országkatalógus"
 docker compose exec -T api python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/offline/countries', timeout=10)); p=d.get('packages', []); print('Elérhető országcsomagok:', d.get('count', len(p))); print('Magyarország HU:', next((x for x in p if x.get('code','').lower()=='hu'), 'még nincs telepítve'))"
 
 echo "[5/5] Helyi Magyarország csomag integritása"
