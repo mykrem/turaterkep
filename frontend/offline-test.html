@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="hu">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Túratérkép offline integrációs teszt</title>
+  </head>
+  <body>
+    <main>
+      <h1>Offline tárolási integrációs teszt</h1>
+      <button id="prepare-routes">Útvonal-index és chunk mentése</button>
+      <button id="verify-routes">Mentett útvonaladatok ellenőrzése</button>
+      <button id="prepare-package">PMTiles csomag letöltése</button>
+      <button id="register-sw">Service worker regisztrálása</button>
+      <button id="delete-package">Offline csomag törlése</button>
+      <pre id="result" aria-live="polite">ready</pre>
+    </main>
+    <script type="module" src="/src/offline-test.ts"></script>
+  </body>
+</html>
