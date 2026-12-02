@@ -2,7 +2,7 @@
 
 All notable changes to Túratérkép are documented here.
 
-## 0.1.0-alpha.1 — unreleased
+## 0.1.0-alpha.1 — alpha
 
 First installable-alpha preparation milestone.
 
