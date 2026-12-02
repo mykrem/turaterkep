@@ -19,7 +19,7 @@ An OSM `route=hiking` relation is evidence that a route is mapped, not proof tha
 
 ## Repository status
 
-This is the initial application scaffold. The first milestone provides the responsive map shell, PWA installability, Docker deployment, and clear extension points. Country-package generation/download and route ingestion are subsequent milestones; they must not be presented as working until implemented and tested.
+This repository now includes a first FastAPI backend. The map client requests hiking relation GeoJSON through the backend, which applies bounding-box limits and short-lived in-memory caching. The official-route registry is intentionally empty until verified records and authoritative sources are supplied. The backend lists and streams PMTiles files placed in its persistent package directory. Country package generation and browser-side offline rendering are not implemented yet.
 
 ## Development
 
@@ -42,11 +42,11 @@ The app is served on port 8080 by default. Set `TURATERKEP_PORT` to change the h
 ## Planned milestones
 
 1. Responsive MapLibre PWA shell and ARM64 Docker deployment.
-2. OSM hiking relation ingestion, deduplication and route metadata.
-3. Curated official-route registry with source provenance.
-4. Country extract and vector-tile package pipeline, including storage estimates and resumable downloads.
-5. Offline country package manager with integrity checks, progress, pause/resume and deletion.
-6. Secure authenticated administration and a one-action GitHub deployment/update workflow.
+2. Improve OSM relation processing, line merging, pagination/limits and persistent caching.
+3. Populate the curated official-route registry with verified source provenance.
+4. Build reproducible country extracts and PMTiles packages, including checksums and style assets.
+5. Implement a browser offline package manager and local PMTiles rendering.
+6. Add secure authenticated administration and a one-action GitHub deployment/update workflow.
 
 ## Licence
 
