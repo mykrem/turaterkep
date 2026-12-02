@@ -119,7 +119,9 @@ async def routes(
         raise HTTPException(422, "Bounding boxes crossing the antimeridian are not supported yet")
     if (north - south) * (east - west) > MAX_BBOX_AREA:
         raise HTTPException(413, "Area too large. Zoom in before loading hiking routes.")
-    key = f"{south:.3f}:{west:.3f}:{north:.3f}:{east:.3f}"
+    # Keep cache identity aligned with the exact bounds sent to Overpass.
+    # Three-decimal rounding can otherwise return data for a nearby viewport.
+    key = f"{south!r}:{west!r}:{north!r}:{east!r}"
     now = time.monotonic()
     cached = _get_cached_routes(key, now)
     if cached is not None:

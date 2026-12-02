@@ -201,3 +201,23 @@ def test_route_cache_removes_expired_entries_before_capacity_eviction(monkeypatc
     assert "expired" not in main._cache
     assert "active" in main._cache
     assert "new" in main._cache
+
+
+
+def test_route_cache_keeps_nearby_viewports_separate(monkeypatch):
+    from app import main
+
+    main._cache.clear()
+    monkeypatch.setattr(main, "CACHE_TTL", 60)
+    monkeypatch.setattr(main, "CACHE_MAX_ENTRIES", 10)
+
+    first_bounds = (47.12341, 18.12341, 47.22341, 18.22341)
+    nearby_bounds = (47.12349, 18.12349, 47.22349, 18.22349)
+    first_key = ":".join(repr(value) for value in first_bounds)
+    nearby_key = ":".join(repr(value) for value in nearby_bounds)
+
+    main._store_cached_routes(first_key, {"viewport": "first"}, 0)
+
+    assert first_key != nearby_key
+    assert main._get_cached_routes(nearby_key, 1) is None
+    assert main._get_cached_routes(first_key, 1) == {"viewport": "first"}
