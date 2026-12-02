@@ -129,6 +129,7 @@ test('offline country map recovers from a stale route index and loads the new ch
     newChunkRequests += 1;
     if (simulatedNetworkFailures === 0) {
       simulatedNetworkFailures += 1;
+      await context.setOffline(true);
       await route.abort('internetdisconnected');
       return;
     }
