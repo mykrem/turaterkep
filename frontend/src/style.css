@@ -6,3 +6,5 @@
 .track-button,.secondary-button{border:1px solid #6b806e;color:#f5f5ed;background:#304536;border-radius:9px;height:38px;padding:0 12px;font-size:12px;font-weight:650;cursor:pointer}.secondary-button{display:block;width:100%;height:auto;margin-top:9px;padding:11px;background:#f4f6f2;color:#304536;border-color:#d6dfd3}.track-stats{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:12px;background:#f4f6f2;border-radius:8px}.track-stats strong{font-size:20px;color:#294a33}.track-stats span{font-size:11px;color:#68756b;align-self:center}.track-stats span:last-child{grid-column:1/-1}.package-actions .text-button:disabled{opacity:.35;cursor:not-allowed}@media(max-width:600px){.track-button{padding:0 9px}.track-button span{display:none}}
 
 .navigation-warning{margin:12px 0;padding:11px;border:1px solid #e3a18f;border-radius:8px;background:#fff2ed;color:#9c3d2c;font-size:12px;font-weight:700;line-height:1.45}
+
+.navigation-arrival{display:grid;gap:6px;margin:12px 0;padding:13px;border:1px solid #a9c7aa;border-radius:8px;background:#f0f7ef;color:#294a33;font-size:12px}.navigation-arrival b{font-size:16px}.navigation-arrival span{font-size:12px}
