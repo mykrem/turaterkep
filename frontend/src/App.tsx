@@ -28,7 +28,7 @@ type RouteProperties = {
   official_source: string;
   official_verified_at: string;
 };
-type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string; routes_size_bytes: number | null; routes_sha256: string | null; routes_download_url: string | null; routes_indexed?: boolean };
+type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string; routes_size_bytes: number | null; routes_sha256: string | null; routes_version?: string | null; routes_download_url: string | null; routes_indexed?: boolean };
 type DownloadState = { received: number; total: number; active: boolean };
 
 const countryNames = new Intl.DisplayNames(['hu'], { type: 'region' });
