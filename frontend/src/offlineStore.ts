@@ -164,9 +164,14 @@ export async function getCachedRoutes(
   const match = covering[0];
   if (!match) return null;
   // Refresh recency on read so frequently reused views stay in the bounded LRU cache.
-  await transaction('route-cache', 'readwrite', tx =>
-    tx.objectStore('route-cache').put({ ...match, savedAt: Date.now() }),
-  );
+  // The cached data remains usable even when the browser temporarily rejects writes.
+  try {
+    await transaction('route-cache', 'readwrite', tx =>
+      tx.objectStore('route-cache').put({ ...match, savedAt: Date.now() }),
+    );
+  } catch {
+    // Best-effort LRU metadata update; do not fail an offline cache hit.
+  }
   return match.data;
 }
 
