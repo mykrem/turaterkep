@@ -159,6 +159,7 @@ def self_test() -> None:
         (root / "hu.routes.index.json.sha256").write_text(f"{hashlib.sha256(index_raw).hexdigest()}  hu.routes.index.json\n")
         (directory / "index.json").write_bytes(index_raw)
         validate_package(root, country)
+        validate_package(root, country, routes_only=True)
 
         chunk_path = directory / "g1_1.geojson"
         chunk_path.write_bytes(b"{}")
