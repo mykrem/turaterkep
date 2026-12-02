@@ -235,6 +235,9 @@ def _load_indexed_route_chunks(code: str, south: float, west: float, north: floa
         index = json.loads(index_file.read_text(encoding="utf-8"))
         if index.get("format") != "tura-route-grid-v1" or not isinstance(index.get("chunks"), list):
             raise ValueError("Invalid route index")
+        directory = index.get("directory", f"{code}.routes.d")
+        if not isinstance(directory, str) or Path(directory).name != directory or not directory.startswith(f"{code}.routes.") or not directory.endswith(".d"):
+            raise ValueError("Invalid route chunk directory")
         selected = [
             chunk for chunk in index["chunks"]
             if chunk.get("west", 181) < east and chunk.get("east", -181) > west
@@ -245,8 +248,8 @@ def _load_indexed_route_chunks(code: str, south: float, west: float, north: floa
             filename = chunk.get("file", "")
             if not isinstance(filename, str) or Path(filename).name != filename:
                 raise ValueError("Invalid route chunk filename")
-            chunk_file = (PACKAGE_DIR / f"{code}.routes.d" / filename).resolve()
-            chunk_dir = (PACKAGE_DIR / f"{code}.routes.d").resolve()
+            chunk_file = (PACKAGE_DIR / directory / filename).resolve()
+            chunk_dir = (PACKAGE_DIR / directory).resolve()
             if chunk_dir not in chunk_file.parents or not chunk_file.is_file():
                 continue
             raw_chunk = chunk_file.read_bytes()
