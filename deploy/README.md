@@ -69,8 +69,6 @@ The Compose file uses versioned GHCR images. The installer prefers those prebuil
 
 For the one-line installer to work without a registry login, both GitHub Container Registry packages (`frontend` and `backend`) must have **Public** visibility. On the first publication, if the anonymous-pull verification fails, open the repository owner's GitHub profile → Packages → select each Túratérkép package → Package settings → Change visibility → Public, then rerun the release workflow. The release itself is withheld until anonymous pulls succeed.
 
-The release validation uses `npm ci` so the frontend release build follows the committed lockfile rather than resolving potentially newer dependency versions.
-
 ## Operational limitations
 
 This repository does not yet include user accounts or an authenticated administration interface. Raspberry Pi performance and real-device GPS/offline behavior must be validated on the target hardware before production use.
