@@ -5,3 +5,7 @@ dist/
 *.log
 data/packages/
 *.building.pmtiles
+
+frontend/test-results/
+frontend/playwright-report/
+frontend/playwright/.cache/
