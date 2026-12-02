@@ -63,3 +63,26 @@ A successful tagged release publishes multi-architecture frontend and API images
 - `ghcr.io/mykrem/turaterkep/backend:<tag>`
 
 Set `TURATERKEP_VERSION` in `.env` to the release tag (for example `v0.1.0-alpha.1`) before using `docker compose pull` and `docker compose up -d`. The Compose file retains build definitions so local builds remain possible with `docker compose up -d --build`.
+
+
+## Automated Raspberry Pi setup
+
+On Debian 12 ARM64, clone the repository and run:
+
+```sh
+sudo bash scripts/install-raspberry-pi.sh --install-docker
+```
+
+This installs Docker Engine and the Compose plugin from Docker's signed Debian APT repository, prepares `.env`, `data/packages`, and `backups`, and validates the deployment. Existing `.env` settings are never overwritten. Add `--start` to build and start from source. Use `--pull-images` only after a release image tag has been published and configured in `.env`.
+
+Run post-install checks with `bash scripts/health-check.sh`. This checks frontend HTTP, backend health, and the offline country catalogue. It does not verify GPS reception or actual offline map rendering.
+
+## Hungary offline data
+
+Generate the Hungary map and route packages on a workstation with adequate memory and storage:
+
+```sh
+bash scripts/build-hungary-packages.sh
+```
+
+Use `--routes-only` to skip Planetiler. Transfer the resulting `data/packages/hu*` files to the Pi. The Raspberry Pi installer does not download or generate country data automatically.
