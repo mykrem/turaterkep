@@ -11,9 +11,24 @@ export type OfflinePackageMeta = {
   updatedAt: number;
 };
 
+export type RouteCacheBounds = {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+};
+
+type RouteCacheEntry = {
+  id: string;
+  bounds: RouteCacheBounds;
+  data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>;
+  savedAt: number;
+};
+
 const DB_NAME = 'turaterkep-offline';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const CHUNK_SIZE = 4 * 1024 * 1024;
+const MAX_ROUTE_CACHE_ENTRIES = 80;
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -22,6 +37,7 @@ function openDatabase(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains('packages')) db.createObjectStore('packages', { keyPath: 'code' });
       if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks', { keyPath: ['code', 'index'] });
+      if (!db.objectStoreNames.contains('route-cache')) db.createObjectStore('route-cache', { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('Nem sikerült megnyitni az offline tárhelyet.'));
@@ -65,6 +81,44 @@ async function verifyPackage(meta: OfflinePackageMeta): Promise<boolean> {
 
 export async function listOfflinePackages(): Promise<OfflinePackageMeta[]> {
   return await transaction('packages', 'readonly', tx => tx.objectStore('packages').getAll());
+}
+
+function routeCacheId(bounds: RouteCacheBounds): string {
+  return [bounds.south, bounds.west, bounds.north, bounds.east].map(value => value.toFixed(3)).join(':');
+}
+
+export async function saveRouteCache(
+  bounds: RouteCacheBounds,
+  data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>,
+): Promise<void> {
+  const entry: RouteCacheEntry = { id: routeCacheId(bounds), bounds, data, savedAt: Date.now() };
+  await transaction('route-cache', 'readwrite', tx => tx.objectStore('route-cache').put(entry));
+  const entries = await transaction<RouteCacheEntry[]>('route-cache', 'readonly', tx => tx.objectStore('route-cache').getAll());
+  if (entries.length > MAX_ROUTE_CACHE_ENTRIES) {
+    const oldest = entries.sort((a, b) => a.savedAt - b.savedAt).slice(0, entries.length - MAX_ROUTE_CACHE_ENTRIES);
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('route-cache', 'readwrite');
+      for (const item of oldest) tx.objectStore('route-cache').delete(item.id);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  }
+}
+
+export async function getCachedRoutes(
+  bounds: RouteCacheBounds,
+): Promise<GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties> | null> {
+  const entries = await transaction<RouteCacheEntry[]>('route-cache', 'readonly', tx => tx.objectStore('route-cache').getAll());
+  const covering = entries
+    .filter(entry =>
+      entry.bounds.south <= bounds.south &&
+      entry.bounds.west <= bounds.west &&
+      entry.bounds.north >= bounds.north &&
+      entry.bounds.east >= bounds.east,
+    )
+    .sort((a, b) => a.data.features.length - b.data.features.length || b.savedAt - a.savedAt);
+  return covering[0]?.data ?? null;
 }
 
 export async function downloadCountryPackage(
