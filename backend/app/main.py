@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 APP_DIR = Path(__file__).resolve().parent
@@ -133,6 +133,16 @@ async def offline_countries() -> dict[str, Any]:
                 checksum = checksum_match.group(1).lower()
         except OSError:
             pass
+        route_file = PACKAGE_DIR / f"{code}.routes.geojson"
+        route_checksum_file = route_file.with_suffix(route_file.suffix + ".sha256")
+        route_checksum = None
+        try:
+            import re
+            match = re.match(r"^([a-fA-F0-9]{64})\\s", route_checksum_file.read_text(encoding="utf-8"))
+            if match:
+                route_checksum = match.group(1).lower()
+        except OSError:
+            pass
         manifest.append({
             "code": code,
             "name": code.upper(),
@@ -140,8 +150,22 @@ async def offline_countries() -> dict[str, Any]:
             "size_bytes": stat.st_size,
             "sha256": checksum,
             "download_url": f"/api/offline/countries/{code}/download",
+            "routes_size_bytes": route_file.stat().st_size if route_file.is_file() else None,
+            "routes_sha256": route_checksum,
+            "routes_download_url": f"/api/offline/countries/{code}/routes" if route_checksum else None,
         })
     return {"packages": manifest, "count": len(manifest)}
+ 
+
+@app.get("/api/offline/countries/{country_code}/routes")
+async def download_country_routes(country_code: str) -> FileResponse:
+    code = country_code.lower()
+    if len(code) != 2 or not code.isalpha():
+        raise HTTPException(400, "Country code must be a two-letter ISO code")
+    file = (PACKAGE_DIR / f"{code}.routes.geojson").resolve()
+    if file.parent != PACKAGE_DIR.resolve() or not file.is_file():
+        raise HTTPException(404, "Offline hiking routes are not available for this country")
+    return FileResponse(file, media_type="application/geo+json", filename=f"{code}.routes.geojson")
 
 
 @app.get("/api/offline/countries/{country_code}/download")
