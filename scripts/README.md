@@ -69,7 +69,7 @@ The country GeoJSON remains a single source package on the server. The API serve
 The route builder creates a grid index alongside the route data. By default, each cell spans 1 degree; override with `GRID_DEGREES=0.5` or another value between 0 and 10. Generated files are:
 
 - `{iso2}.routes.index.json`: cell bounds, filenames, byte sizes, SHA-256 checksums and feature counts.
-- `{iso2}.routes.d/g{x}_{y}.geojson`: relation features assigned to each intersected cell.
+- `{iso2}.routes.<build-id>.d/g{x}_{y}.geojson`: relation features assigned to each intersected cell. The manifest contains the active versioned directory name.
 
 A relation crossing multiple cells is deliberately present in each relevant chunk with the same stable OSM relation ID. The API deduplicates those features and clips their geometry to the requested viewport. Only intersecting chunks are opened for a viewport request. The original `{iso2}.routes.geojson` is retained for compatibility with existing deployments; an indexed package takes precedence when its index is present.
 
@@ -79,4 +79,4 @@ Regenerate packages after deploying this version:
 bash scripts/build-country-routes.sh hu HU
 ```
 
-The index is published last so requests continue to use the previous index while a new build is being prepared. Build on a workstation for large countries; chunk generation still requires the complete Overpass response in memory during the build.
+Each build writes to a new immutable versioned chunk directory and atomically publishes the index last. In-flight requests can continue reading the previous version. Old version directories are retained; remove obsolete ones only after ensuring no requests still use them. Build on a workstation for large countries; chunk generation still requires the complete Overpass response in memory during the build.
