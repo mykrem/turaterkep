@@ -80,6 +80,15 @@ if [[ ! -f .env ]]; then
   echo "FIGYELEM: létrejött az alap .env. A CORS_ORIGINS és TURATERKEP_PORT értékeket ellenőrizd."
 fi
 
+# Keep the application's image version aligned with the downloaded source while
+# preserving every other user setting in the existing .env file.
+APP_VERSION="$(tr -d '[:space:]' < VERSION)"
+if grep -q '^TURATERKEP_VERSION=' .env; then
+  sed -i "s/^TURATERKEP_VERSION=.*/TURATERKEP_VERSION=$APP_VERSION/" .env
+else
+  printf '\nTURATERKEP_VERSION=%s\n' "$APP_VERSION" >> .env
+fi
+
 echo "[4/5] Compose konfiguráció ellenőrzése"
 docker compose config --quiet
 
