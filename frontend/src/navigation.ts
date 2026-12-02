@@ -120,3 +120,34 @@ export function updateOffRouteState(
   }
   return INITIAL_OFF_ROUTE_STATE;
 }
+
+export type ArrivalState = {
+  consecutiveArrivalFixes: number;
+  arrived: boolean;
+};
+
+export const INITIAL_ARRIVAL_STATE: ArrivalState = {
+  consecutiveArrivalFixes: 0,
+  arrived: false,
+};
+
+/**
+ * Arrival requires three accurate fixes close to the route end.
+ * The proximity test is kept separate from route matching for deterministic
+ * testing and to avoid declaring arrival from a single noisy GPS fix.
+ */
+export function updateArrivalState(
+  state: ArrivalState,
+  remainingMeters: number,
+  distanceFromRoute: number,
+): ArrivalState {
+  if (state.arrived) return state;
+  if (!Number.isFinite(remainingMeters) || !Number.isFinite(distanceFromRoute)) return state;
+  if (remainingMeters <= 30 && distanceFromRoute <= 35) {
+    const consecutiveArrivalFixes = state.consecutiveArrivalFixes + 1;
+    return consecutiveArrivalFixes >= 3
+      ? { consecutiveArrivalFixes, arrived: true }
+      : { consecutiveArrivalFixes, arrived: false };
+  }
+  return INITIAL_ARRIVAL_STATE;
+}
