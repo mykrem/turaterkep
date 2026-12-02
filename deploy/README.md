@@ -1,81 +1,57 @@
 # Deployment operations
 
-## First installation
+## One-line Raspberry Pi installation
 
-1. Install Docker Engine and the Docker Compose plugin.
-2. Clone the repository and enter its root directory.
-3. Copy `.env.example` to `.env` and adjust `TURATERKEP_PORT` if needed.
-4. Start the stack:
-
-   ```sh
-   docker compose up -d --build
-   ```
-
-5. Check service health:
-
-   ```sh
-   docker compose ps
-   curl --fail http://127.0.0.1:${TURATERKEP_PORT:-8080}/
-   ```
-
-The API health endpoint is internal to the Compose network. To check it directly, run:
+On a clean Raspberry Pi running Debian 12 or newer, 64-bit ARM, run this single command as an administrator:
 
 ```sh
-docker compose exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
+curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
 ```
+
+The installer installs Docker Engine and the Docker Compose plugin from Docker's signed Debian repository when missing, downloads the current `main` source archive, preserves an existing `.env`, `data/`, and `backups/`, then builds and starts the application with Docker Compose. The default install directory is `/opt/turaterkep`; override it with `TURATERKEP_INSTALL_DIR` if needed.
+
+The first installation builds the ARM64 images on the Pi and can take several minutes. Ensure sufficient free disk space. Later updates use the same one-line command; existing configuration and offline map data are preserved.
+
+## Runtime boundary
+
+All persistent Túratérkép application components run in Docker Compose containers:
+
+- `turaterkep`: Nginx frontend.
+- `turaterkep-api`: FastAPI backend.
+
+No host-installed Python, Node.js, Nginx, database, application daemon, cron job, or application systemd service is required. The only persistent host service required by the deployment is the Docker Engine daemon (with containerd as its runtime dependency). Do not enable the optional route-cleanup systemd timer on the host. Run maintenance as a one-off Docker container or from a workstation instead.
+
+Docker publishes only the configured frontend port; the API remains on the internal Compose network. Use HTTPS through a trusted reverse proxy or tunnel before enabling browser GPS features. Do not expose the FastAPI port directly to the internet.
 
 ## Updating
 
-Back up `data/` first, then:
-
-```sh
-docker compose pull
-docker compose up -d
-docker compose ps
-```
-
-Published multi-architecture images are pulled from GitHub Container Registry. To build from the checked-out source instead, run `docker compose up -d --build`.
+Run the same one-line installer command again. It refreshes application source and rebuilds/recreates the Compose containers while preserving `.env`, `data/`, and `backups/`.
 
 ## Backup and restore
 
-The persistent data directory is `./data`. It contains offline packages and generated route data. Back it up while package generation/cleanup jobs are stopped:
+The persistent data directory is `./data`. It contains offline packages and generated route data. Back it up before upgrades or package maintenance:
 
 ```sh
+cd /opt/turaterkep
 bash scripts/backup-data.sh
 ```
 
 The script creates a timestamped compressed archive under `./backups`. Keep backups outside the SD card or disk hosting the application. To restore, stop the stack, recreate the `data/` directory, extract the archive into it with `tar -C data -xzf /path/to/backup.tar.gz`, then start the stack again.
 
-## Operational notes
-
-- The frontend is exposed on the configured host port; the API is only exposed inside the Compose network.
-- Use HTTPS through a trusted reverse proxy or tunnel before enabling browser GPS features. Geolocation requires a secure context.
-- Do not expose the FastAPI port directly to the internet.
-- Generated country packages are intentionally not committed to Git.
-- This repository does not yet include user accounts or an authenticated administration interface.
-- Raspberry Pi performance and real-device GPS/offline behavior must be validated on the target hardware before production use.
-
-## Published container images
-
-A successful tagged release publishes multi-architecture frontend and API images to GitHub Container Registry:
-
-- `ghcr.io/mykrem/turaterkep/frontend:<tag>`
-- `ghcr.io/mykrem/turaterkep/backend:<tag>`
-
-Set `TURATERKEP_VERSION` in `.env` to the release tag (for example `v0.1.0-alpha.1`) before using `docker compose pull` and `docker compose up -d`. The Compose file retains build definitions so local builds remain possible with `docker compose up -d --build`.
-
-
-## Automated Raspberry Pi setup
-
-On Debian 12 ARM64, clone the repository and run:
+## Operational checks
 
 ```sh
-sudo bash scripts/install-raspberry-pi.sh --install-docker
+cd /opt/turaterkep
+docker compose ps
+docker compose logs --tail=100
+bash scripts/health-check.sh
 ```
 
-This installs Docker Engine and the Compose plugin from Docker's signed Debian APT repository, prepares `.env`, `data/packages`, and `backups`, and validates the deployment. Existing `.env` settings are never overwritten. Add `--start` to build and start from source. Use `--pull-images` only after a release image tag has been published and configured in `.env`.
+The API health endpoint is internal to the Compose network. To check it directly:
 
-Run post-install checks with `bash scripts/health-check.sh`. This checks frontend HTTP, backend health, and the offline country catalogue. It does not verify GPS reception or actual offline map rendering.
+```sh
+docker compose exec api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health').read().decode())"
+```
 
 ## Hungary offline data
 
@@ -85,15 +61,12 @@ Generate the Hungary map and route packages on a workstation with adequate memor
 bash scripts/build-hungary-packages.sh
 ```
 
-Use `--routes-only` to skip Planetiler. Transfer the resulting `data/packages/hu*` files to the Pi. The Raspberry Pi installer does not download or generate country data automatically.
+Use `--routes-only` to skip Planetiler. Transfer the resulting package to the Pi using the documented SSH/rsync helper. Package generation is not part of the Pi installation because it is resource-intensive.
 
+## Published container images
 
-## Transfer generated Hungary data to the Pi
+The Compose file supports GHCR images, but the first-install bootstrap currently builds from source on the Pi. A future release workflow can switch the default installer to pulling prebuilt multi-architecture images once a tagged release has actually been published.
 
-Build and validate the packages on a workstation. Update the Pi's checkout to the same repository revision, then use SSH/rsync to transfer the active package:
+## Operational limitations
 
-```sh
-bash scripts/deploy-hungary-packages.sh pi@raspberrypi /opt/turaterkep
-```
-
-The transfer script validates both the local package and the staged remote copy before publishing. It retains older immutable route versions and uses the route-package lock to avoid conflicting with route generation or cleanup. It does not restart Docker containers; after transfer, run `bash scripts/health-check.sh` on the Pi.
+This repository does not yet include user accounts or an authenticated administration interface. Raspberry Pi performance and real-device GPS/offline behavior must be validated on the target hardware before production use.
