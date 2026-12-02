@@ -100,3 +100,16 @@ test('keeps disconnected route components separate and measures progress on the 
   expect(match?.componentCount).toBe(2);
   expect(match?.totalMeters).toBeLessThan(150);
 });
+
+
+test('does not invent an ordering through a three-way OSM junction', () => {
+  const geometry = connectRouteSegments({
+    type: 'MultiLineString',
+    coordinates: [
+      [[19.000, 47.000], [19.001, 47.001]],
+      [[19.001, 47.001], [19.002, 47.000]],
+      [[19.001, 47.001], [19.001, 47.002]],
+    ],
+  });
+  expect(geometry.coordinates).toHaveLength(3);
+});
