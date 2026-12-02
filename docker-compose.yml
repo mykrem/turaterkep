@@ -27,6 +27,7 @@ services:
       DATA_DIR: /data
       ROUTE_CACHE_TTL: ${ROUTE_CACHE_TTL:-900}
       MAX_BBOX_AREA: ${MAX_BBOX_AREA:-25}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
       OVERPASS_URL: ${OVERPASS_URL:-https://overpass-api.de/api/interpreter}
     volumes:
       - ./data:/data
