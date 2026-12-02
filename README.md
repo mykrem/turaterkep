@@ -140,3 +140,8 @@ sudo systemctl enable --now turaterkep-route-cleanup.timer
 The timer runs weekly on Sunday around 04:30 with a randomized delay. Check its next run and logs with `systemctl list-timers` and `journalctl -u turaterkep-route-cleanup.service`. Scheduling is opt-in; no timer is enabled automatically by deployment.
 
 The 8 GiB budget applies to immutable route-version directories only; it does not include the country's PMTiles basemap archive or legacy single-file GeoJSON. The cleanup process serializes with the route builder using the same lock file.
+
+
+### Stale offline route index recovery
+
+When a client has cached an older immutable route index and a requested chunk returns HTTP 409 (the old snapshot has already been pruned) or 404 (a chunk from that snapshot is no longer available), the frontend discards its in-memory catalogue, fetches the current catalogue/index, and retries the visible viewport once. It then reports any remaining missing chunks instead of retrying indefinitely. Chunks already verified in IndexedDB remain reusable by their SHA-256 identity.
