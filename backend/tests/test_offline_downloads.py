@@ -160,3 +160,73 @@ def test_country_route_endpoint_requires_all_viewport_bounds(tmp_path, monkeypat
     )
 
     assert response.status_code == 422
+
+
+def test_country_route_endpoint_uses_only_intersecting_spatial_chunks(tmp_path, monkeypatch):
+    import json
+
+    package_dir = tmp_path / "packages"
+    chunk_dir = package_dir / "hu.routes.d"
+    chunk_dir.mkdir(parents=True)
+    (package_dir / "hu.routes.geojson").write_text(
+        '{"type":"FeatureCollection","features":[]}', encoding="utf-8"
+    )
+    nearby = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature", "id": "near",
+            "properties": {"name": "Nearby", "official": False},
+            "geometry": {"type": "MultiLineString", "coordinates": [[[18.1, 47.1], [18.2, 47.2]]]},
+        }],
+    }
+    distant = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature", "id": "far",
+            "properties": {"name": "Far away", "official": False},
+            "geometry": {"type": "MultiLineString", "coordinates": [[[25.1, 47.1], [25.2, 47.2]]]},
+        }],
+    }
+    (chunk_dir / "g18_47.geojson").write_text(json.dumps(nearby), encoding="utf-8")
+    (chunk_dir / "g25_47.geojson").write_text(json.dumps(distant), encoding="utf-8")
+    (package_dir / "hu.routes.index.json").write_text(json.dumps({
+        "format": "tura-route-grid-v1",
+        "chunks": [
+            {"file": "g18_47.geojson", "west": 18, "south": 47, "east": 19, "north": 48},
+            {"file": "g25_47.geojson", "west": 25, "south": 47, "east": 26, "north": 48},
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    response = TestClient(app).get(
+        "/api/offline/countries/hu/routes",
+        params={"west": 18, "south": 47, "east": 19, "north": 48},
+    )
+
+    assert response.status_code == 200
+    assert [feature["id"] for feature in response.json()["features"]] == ["near"]
+
+
+def test_country_route_endpoint_falls_back_to_legacy_geojson_without_index(tmp_path, monkeypatch):
+    import json
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    data = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature", "id": "legacy",
+            "properties": {"official": False},
+            "geometry": {"type": "MultiLineString", "coordinates": [[[1, 1], [2, 2]]]},
+        }],
+    }
+    (package_dir / "hu.routes.geojson").write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    response = TestClient(app).get(
+        "/api/offline/countries/hu/routes",
+        params={"west": 0, "south": 0, "east": 3, "north": 3},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["features"][0]["id"] == "legacy"
