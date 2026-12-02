@@ -28,4 +28,11 @@ docker compose exec -T api python -c "import urllib.request; print(urllib.reques
 echo "[4/4] Offline országkatalógus"
 docker compose exec -T api python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/offline/countries', timeout=10)); p=d.get('packages', []); print('Elérhető országcsomagok:', d.get('count', len(p))); print('Magyarország HU:', next((x for x in p if x.get('code','').lower()=='hu'), 'még nincs telepítve'))"
 
+echo "[5/5] Helyi Magyarország csomag integritása"
+if [[ -f data/packages/hu.pmtiles ]]; then
+  python3 scripts/verify-country-package.py data/packages --country hu
+else
+  echo "Magyarország offline térképcsomagja még nincs a szerveren; az alkalmazás ettől még elindulhat."
+fi
+
 echo "Az alapvető szolgáltatás-ellenőrzések sikeresek."
