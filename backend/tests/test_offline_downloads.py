@@ -344,3 +344,57 @@ def test_country_catalogue_marks_checksum_verified_indexed_routes(tmp_path, monk
     assert package["routes_indexed"] is True
     assert package["routes_sha256"] == hashlib.sha256(index_data).hexdigest()
     assert package["routes_size_bytes"] == len(index_data)
+
+
+def test_country_route_chunk_can_finish_against_previous_index_version(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    versions = [
+        ("hu.routes.old.d", "old", "Old version trail"),
+        ("hu.routes.new.d", "new", "New version trail"),
+    ]
+    index_hashes = {}
+    for directory, filename, name in versions:
+        version_dir = package_dir / directory
+        version_dir.mkdir()
+        chunk = {
+            "type": "FeatureCollection",
+            "features": [{
+                "type": "Feature", "id": name,
+                "properties": {"name": name, "official": False},
+                "geometry": {"type": "MultiLineString", "coordinates": [[[18, 47], [18.1, 47.1]]]},
+            }],
+        }
+        raw_chunk = json.dumps(chunk, separators=(",", ":")).encode()
+        (version_dir / f"{filename}.geojson").write_bytes(raw_chunk)
+        index = {
+            "format": "tura-route-grid-v1",
+            "directory": directory,
+            "chunks": [{
+                "id": "18:47", "file": f"{filename}.geojson",
+                "west": 18, "south": 47, "east": 19, "north": 48,
+                "size_bytes": len(raw_chunk), "sha256": hashlib.sha256(raw_chunk).hexdigest(),
+            }],
+        }
+        raw_index = json.dumps(index, separators=(",", ":")).encode()
+        (version_dir / "index.json").write_bytes(raw_index)
+        index_hashes[directory] = hashlib.sha256(raw_index).hexdigest()
+
+    active_index = (package_dir / "hu.routes.new.d" / "index.json").read_bytes()
+    (package_dir / "hu.routes.index.json").write_bytes(active_index)
+    (package_dir / "hu.routes.index.json.sha256").write_text(
+        f"{index_hashes['hu.routes.new.d']}  hu.routes.index.json\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    response = TestClient(app).get(
+        "/api/offline/countries/hu/route-chunks/18:47",
+        params={"index_sha256": index_hashes["hu.routes.old.d"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["features"][0]["id"] == "Old version trail"
