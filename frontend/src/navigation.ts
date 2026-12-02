@@ -239,3 +239,11 @@ export function updateArrivalState(
   }
   return INITIAL_ARRIVAL_STATE;
 }
+
+
+/** Reverses route traversal order for an explicitly selected opposite direction. */
+export function reverseRouteGeometry(geometry: GeoJSON.Geometry): GeoJSON.Geometry {
+  if (geometry.type === 'LineString') return { ...geometry, coordinates: [...geometry.coordinates].reverse() };
+  if (geometry.type === 'MultiLineString') return { ...geometry, coordinates: [...geometry.coordinates].reverse().map(line => [...line].reverse()) };
+  return geometry;
+}
