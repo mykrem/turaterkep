@@ -156,3 +156,22 @@ bash scripts/pre-release-check.sh
 ```
 
 The script verifies the VERSION and CHANGELOG entries, required deployment files, Docker Compose configuration, shell script syntax and the Python maintenance utility. The GitHub release workflow runs this preflight before running tests and publishing images.
+
+
+## Validate a generated country package
+
+After building or copying the Hungary artifacts, run:
+
+```sh
+python3 scripts/verify-country-package.py data/packages --country hu
+```
+
+The validator checks the PMTiles v3 header and SHA-256 sidecar, then validates the indexed route manifest, immutable index snapshot, every referenced chunk's size/checksum and GeoJSON FeatureCollection structure. Legacy single-file route GeoJSON is also supported. It hashes files incrementally and does not load the complete PMTiles archive into memory.
+
+Run its built-in fixture test with:
+
+```sh
+python3 scripts/verify-country-package.py --self-test
+```
+
+The deployment health-check runs this validator automatically when `data/packages/hu.pmtiles` is present. If the Hungary package is absent, the health-check reports that fact without treating an otherwise healthy application as failed.
