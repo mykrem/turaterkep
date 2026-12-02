@@ -46,7 +46,7 @@ def test_country_manifest_includes_sha256_checksum(tmp_path, monkeypatch):
     package.write_bytes(b"test-pmtiles-data")
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     (package_dir / "hu.pmtiles.sha256").write_text(
-        f"{digest}  hu.pmtiles\\n",
+        f"{digest}  hu.pmtiles\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
