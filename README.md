@@ -159,6 +159,6 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The tests verify that route indexes and GeoJSON chunks survive a page reload, that a PMTiles download interrupted after its first 4 MiB range resumes from the next missing range, and that the service worker serves a byte range spanning two stored chunks while the browser is offline. A separate end-to-end scenario opens an installed country map in the actual application, simulates a pruned immutable route-index snapshot, and verifies that the frontend fetches the current index and successfully loads its replacement route chunk. Test fixtures are served locally by Vite and Playwright; no external map or tile service is required.
+The tests verify that route indexes and GeoJSON chunks survive a page reload, that a PMTiles download interrupted after its first 4 MiB range resumes from the next missing range, and that the service worker serves a byte range spanning two stored chunks while the browser is offline. A separate end-to-end scenario opens an installed country map in the actual application, simulates a pruned immutable route-index snapshot, then interrupts the replacement chunk request with a network-disconnect error. The test verifies that the viewport is reported as partial and that a manual retry after connectivity is restored downloads the missing chunk and completes the view. Test fixtures are served locally by Vite and Playwright; no external map or tile service is required.
 
 CI installs Chromium, builds the frontend, and runs the browser integration suite.
