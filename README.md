@@ -37,11 +37,15 @@ See [`scripts/README.md`](scripts/README.md). Examples: `bash scripts/build-coun
 
 ## Raspberry Pi deployment
 
+On Debian 12+ ARM64, install and start the complete application with one command:
+
 ```sh
-docker compose up -d --build
+sudo apt-get update && sudo apt-get install -y curl && curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
 ```
 
-The app is served on port 8080 by default. Set `TURATERKEP_PORT` to change the host port.
+The installer installs Docker if needed, downloads the application into `/opt/turaterkep`, preserves existing configuration and offline data, then builds and starts the frontend and API as Docker Compose containers. The app is served on port 8080 by default. Set `TURATERKEP_PORT` in `/opt/turaterkep/.env` to change the host port.
+
+Only Docker Engine/containerd run as persistent host services; all Túratérkép application components run inside Docker containers. No host Python, Node.js, Nginx, database, app daemon, cron job, or application systemd service is required.
 
 ## Planned milestones
 
