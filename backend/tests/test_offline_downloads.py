@@ -430,3 +430,14 @@ def test_country_route_chunk_returns_conflict_when_requested_snapshot_was_pruned
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Requested route package version is no longer available"
+
+
+def test_country_manifest_returns_empty_when_package_directory_is_missing(tmp_path, monkeypatch):
+    missing_package_dir = tmp_path / "not-created"
+    monkeypatch.setattr(main, "PACKAGE_DIR", missing_package_dir)
+
+    response = TestClient(app).get("/api/offline/countries")
+
+    assert response.status_code == 200
+    assert response.json() == {"packages": [], "count": 0}
+    assert not missing_package_dir.exists()
