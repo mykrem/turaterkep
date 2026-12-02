@@ -1,5 +1,25 @@
 import { sha256 } from '@noble/hashes/sha256.js';
 
+export type TrackPoint = {
+  longitude: number;
+  latitude: number;
+  timestamp: number;
+  altitude: number | null;
+  accuracy: number;
+};
+
+export type SavedTrack = {
+  id: string;
+  name: string;
+  startedAt: number;
+  endedAt: number | null;
+  status: 'recording' | 'paused' | 'completed';
+  pointCount: number;
+  distanceMeters: number;
+  updatedAt: number;
+  lastPoint?: TrackPoint;
+};
+
 export type OfflinePackageMeta = {
   code: string;
   sizeBytes: number;
@@ -53,7 +73,7 @@ type RouteIndexEntry = { code: string; sha256: string; data: Blob; savedAt: numb
 type RouteChunkEntry = { countryCode: string; chunkId: string; sha256: string; data: Blob; savedAt: number; byteLength: number };
 
 const DB_NAME = 'turaterkep-offline';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const CHUNK_SIZE = 4 * 1024 * 1024;
 const MAX_ROUTE_CACHE_ENTRIES = 40;
 const MAX_ROUTE_CACHE_BYTES = 32 * 1024 * 1024;
@@ -74,6 +94,11 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('country-routes')) db.createObjectStore('country-routes', { keyPath: 'code' });
       if (!db.objectStoreNames.contains('route-indexes')) db.createObjectStore('route-indexes', { keyPath: 'code' });
       if (!db.objectStoreNames.contains('route-chunks')) db.createObjectStore('route-chunks', { keyPath: ['countryCode', 'chunkId', 'sha256'] });
+      if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('track-points')) {
+        const points = db.createObjectStore('track-points', { keyPath: ['trackId', 'sequence'] });
+        points.createIndex('trackId', 'trackId', { unique: false });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('Nem sikerült megnyitni az offline tárhelyet.'));
@@ -141,6 +166,100 @@ export async function getCountryRoutes(
   if (!entry || entry.data.type !== 'FeatureCollection' || !Array.isArray(entry.data.features)) return null;
   if (expectedSha256 && entry.sha256 !== expectedSha256.toLowerCase()) return null;
   return entry.data;
+}
+
+ 
+function distanceBetween(first: TrackPoint, second: TrackPoint): number {
+  const radians = (value: number) => value * Math.PI / 180;
+  const latitudeDelta = radians(second.latitude - first.latitude);
+  const longitudeDelta = radians(second.longitude - first.longitude);
+  const a = Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(radians(first.latitude)) * Math.cos(radians(second.latitude)) *
+    Math.sin(longitudeDelta / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export async function listTracks(): Promise<SavedTrack[]> {
+  return transaction('tracks', 'readonly', tx => tx.objectStore('tracks').getAll());
+}
+
+export async function createTrack(name: string): Promise<SavedTrack> {
+  const now = Date.now();
+  const track: SavedTrack = {
+    id: crypto.randomUUID(), name, startedAt: now, endedAt: null,
+    status: 'recording', pointCount: 0, distanceMeters: 0, updatedAt: now,
+  };
+  await transaction('tracks', 'readwrite', tx => tx.objectStore('tracks').put(track));
+  return track;
+}
+
+export async function updateTrack(track: SavedTrack): Promise<void> {
+  await transaction('tracks', 'readwrite', tx => tx.objectStore('tracks').put({ ...track, updatedAt: Date.now() }));
+}
+
+export async function appendTrackPoint(trackId: string, point: TrackPoint): Promise<SavedTrack> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['tracks', 'track-points'], 'readwrite');
+    const tracks = tx.objectStore('tracks');
+    const request = tracks.get(trackId);
+    let updated: SavedTrack | null = null;
+    request.onsuccess = () => {
+      const current = request.result as SavedTrack | undefined;
+      if (!current) {
+        tx.abort();
+        reject(new Error('A rögzített túra már nem található.'));
+        return;
+      }
+      const distance = current.lastPoint ? distanceBetween(current.lastPoint, point) : 0;
+      updated = {
+        ...current,
+        pointCount: current.pointCount + 1,
+        distanceMeters: current.distanceMeters + distance,
+        lastPoint: point,
+        updatedAt: Date.now(),
+      };
+      tx.objectStore('track-points').put({ trackId, sequence: current.pointCount, ...point });
+      tracks.put(updated);
+    };
+    request.onerror = () => reject(request.error ?? new Error('A túra betöltése nem sikerült.'));
+    tx.oncomplete = () => { db.close(); if (updated) resolve(updated); else reject(new Error('A GPS-pont mentése nem sikerült.')); };
+    tx.onerror = () => { db.close(); reject(tx.error ?? new Error('A GPS-pont mentése nem sikerült.')); };
+    tx.onabort = () => { db.close(); reject(tx.error ?? new Error('A GPS-pont mentése megszakadt.')); };
+  });
+}
+
+export async function getTrackPoints(trackId: string): Promise<TrackPoint[]> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('track-points', 'readonly');
+    const request = tx.objectStore('track-points').index('trackId').getAll(IDBKeyRange.only(trackId));
+    request.onsuccess = () => {
+      const points = (request.result as Array<{ trackId: string; sequence: number } & TrackPoint>)
+        .sort((a, b) => a.sequence - b.sequence)
+        .map(({ longitude, latitude, timestamp, altitude, accuracy }) => ({ longitude, latitude, timestamp, altitude, accuracy }));
+      db.close();
+      resolve(points);
+    };
+    request.onerror = () => { db.close(); reject(request.error); };
+  });
+}
+
+export async function deleteTrack(trackId: string): Promise<void> {
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['tracks', 'track-points'], 'readwrite');
+    tx.objectStore('tracks').delete(trackId);
+    const cursor = tx.objectStore('track-points').index('trackId').openCursor(IDBKeyRange.only(trackId));
+    cursor.onsuccess = () => {
+      const item = cursor.result;
+      if (!item) return;
+      item.delete();
+      item.continue();
+    };
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
 }
 
 export async function listOfflinePackages(): Promise<OfflinePackageMeta[]> {
