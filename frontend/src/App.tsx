@@ -366,7 +366,7 @@ export default function App() {
     setStatus('Online térkép • OpenStreetMap');
   }
 
-  async function loadRoutes(manual = true) {
+  async function loadRoutes(manual = true, retryStaleIndex = false) {
     if (manual) routeLoadEnabledRef.current = true;
     const map = mapRef.current;
     if (!map || !mapReadyRef.current) return;
@@ -449,6 +449,7 @@ export default function App() {
             );
             let cacheHits = 0;
             let networkHits = 0;
+            let staleIndexDetected = false;
             const loadedCollections = await mapWithConcurrency(selectedChunks, 4, async (chunk: RouteChunkDescriptor) => {
               const cachedChunk = await getCachedRouteChunk(country, chunk.id, chunk.sha256);
               if (cachedChunk) {
@@ -461,6 +462,10 @@ export default function App() {
                   `/api/offline/countries/${country}/route-chunks/${encodeURIComponent(chunk.id)}?index_sha256=${encodeURIComponent(routeIndexSha256 ?? '')}`,
                   { signal: controller.signal, cache: 'no-store' },
                 );
+                if (chunkResponse.status === 409 || chunkResponse.status === 404) {
+                  staleIndexDetected = true;
+                  return null;
+                }
                 if (!chunkResponse.ok) throw new Error('HTTP ' + chunkResponse.status);
                 const raw = await chunkResponse.arrayBuffer();
                 const responseDigest = chunkResponse.headers.get('X-Content-SHA256');
@@ -476,6 +481,14 @@ export default function App() {
               }
             });
             if (!isCurrent()) return;
+            if (staleIndexDetected && !retryStaleIndex) {
+              // A retained immutable snapshot may have expired between index and chunk requests.
+              // Bypass the in-memory catalogue and restart once against the active index.
+              routeCatalogRef.current = null;
+              setStatus('Az offline útvonalcsomag frissült; az aktuális index újratöltése…');
+              void loadRoutes(false, true);
+              return;
+            }
             const features = loadedCollections.flatMap(collection => collection?.features ?? []) as GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>[];
             const data = clipRouteFeatures(features, bounds);
             routeDataRef.current = data;
@@ -495,7 +508,7 @@ export default function App() {
             const cacheLabel = `${cacheHits} helyi / ${networkHits} hálózati chunk`;
             setStatus(missing === 0
               ? `Térképrész útvonalai: ${data.features.length} útvonal • ${cacheLabel}${viewCacheSaved ? ' • nézet mentve' : ''}`
-              : `Részleges offline útvonalnézet: ${data.features.length} útvonal • ${missing} chunk hiányzik`);
+              : `Részleges offline útvonalnézet: ${data.features.length} útvonal • ${missing} chunk hiányzik${retryStaleIndex ? ' • az indexfrissítés után sem volt minden chunk elérhető' : ''}`);
             return;
           }
 
