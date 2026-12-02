@@ -63,7 +63,7 @@ Generate the Hungary map and route packages on a workstation with adequate memor
 bash scripts/build-hungary-packages.sh
 ```
 
-Use `--routes-only` to skip Planetiler. Transfer the resulting package to the Pi using the documented SSH/rsync helper. The remote publisher validates the staged package inside the API container, takes the shared package lock, compares complete immutable snapshot contents before reuse, and rolls the active PMTiles/index files back if publication fails. Package generation is not part of the Pi installation because it is resource-intensive.
+Use `--routes-only` to skip Planetiler. Transfer the resulting package to the Pi using the documented SSH/rsync helper. The remote publisher (`scripts/publish-hungary-packages-remote.sh`) validates the staged package inside the API container, takes the shared package lock, compares complete immutable snapshot contents before reuse, and rolls the active PMTiles/index files back if publication fails. The release preflight runs a local fault-injection test that interrupts the second active-file replacement and verifies full rollback, then verifies a successful publication. Package generation is not part of the Pi installation because it is resource-intensive.
 
 ## Published container images
 

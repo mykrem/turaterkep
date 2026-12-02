@@ -63,7 +63,7 @@ cp "$INDEX.sha256" "$LOCAL_STAGE/hu.routes.index.json.sha256"
 cp -a "$PACKAGE_DIR/$VERSION_DIR" "$LOCAL_STAGE/"
 
 echo "Távoli előellenőrzés: $REMOTE"
-ssh "$REMOTE" "command -v docker >/dev/null && docker compose version >/dev/null && command -v flock >/dev/null && test -s '$REMOTE_DIR/scripts/verify-country-package.py' && test -f '$REMOTE_DIR/docker-compose.yml' && test -d '$REMOTE_DIR'"
+ssh "$REMOTE" "command -v docker >/dev/null && docker compose version >/dev/null && command -v flock >/dev/null && test -s '$REMOTE_DIR/scripts/verify-country-package.py' && test -s '$REMOTE_DIR/scripts/publish-hungary-packages-remote.sh' && test -f '$REMOTE_DIR/docker-compose.yml' && test -d '$REMOTE_DIR'"
 
 echo "Távoli előkészítés: $REMOTE:$REMOTE_STAGE"
 ssh "$REMOTE" "mkdir -p '$REMOTE_STAGE' '$REMOTE_DIR/data/packages'"
