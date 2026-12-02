@@ -19,7 +19,7 @@ jobs:
           node-version: 22
       - name: Install frontend dependencies
         working-directory: frontend
-        run: npm install
+        run: npm ci
       - name: Install Chromium for browser tests
         working-directory: frontend
         run: npx playwright install --with-deps chromium
