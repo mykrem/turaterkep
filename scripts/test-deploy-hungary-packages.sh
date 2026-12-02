@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEMP_ROOT"' EXIT
 PROJECT="$TEMP_ROOT/project"
@@ -17,9 +17,9 @@ export REAL_MV
 cat > "$BIN/mv" <<'MV'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-source="\${@: -2:1}"
-destination="\${@: -1}"
-if [[ "\${FAIL_PUBLISH_ONCE:-0}" == 1 && "$destination" == "$FAIL_DESTINATION" && ! -e "$FAIL_MARKER" ]]; then
+source="${@: -2:1}"
+destination="${@: -1}"
+if [[ "${FAIL_PUBLISH_ONCE:-0}" == 1 && "$destination" == "$FAIL_DESTINATION" && ! -e "$FAIL_MARKER" ]]; then
   : > "$FAIL_MARKER"
   exit 88
 fi
