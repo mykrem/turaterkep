@@ -55,6 +55,7 @@ jobs:
           python3 -m py_compile scripts/cleanup-route-versions.py scripts/verify-country-package.py
           python3 scripts/verify-country-package.py --self-test
           docker compose config --quiet
+          RELEASE_REF=v0.1.0-alpha.1 bash scripts/pre-release-check.sh
       - name: Exercise backup archive and checksum
         run: |
           TEMP_DIR="$(mktemp -d)"
