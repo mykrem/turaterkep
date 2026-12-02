@@ -115,8 +115,8 @@ test('offline country map recovers from a stale route index and loads the new ch
 
   await page.route('**/api/offline/countries/hu/route-index', route => route.fulfill({
     status: 200,
-    body: catalogRequests <= 1 ? oldIndex : newIndex,
-    headers: { 'Content-Type': 'application/json', 'X-Content-SHA256': catalogRequests <= 1 ? oldIndexSha : newIndexSha },
+    body: catalogRequests <= 2 ? oldIndex : newIndex,
+    headers: { 'Content-Type': 'application/json', 'X-Content-SHA256': catalogRequests <= 2 ? oldIndexSha : newIndexSha },
   }));
 
   await page.route('**/api/offline/countries/hu/route-chunks/**', async route => {
