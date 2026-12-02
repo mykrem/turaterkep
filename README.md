@@ -179,3 +179,8 @@ The selected route can be fetched as a complete OSM relation independently of th
 
 
 When relation geometry contains disconnected components after endpoint reconstruction, GPS progress and remaining distance are explicitly local to the nearest component. The navigation panel labels these values accordingly and suppresses endpoint-arrival detection, preventing a disconnected fragment from being mistaken for the route finish.
+
+
+### Navigációs irány kiválasztása
+
+A navigációs panelen a felhasználó válthat a betöltött útvonalgeometria A→B és B→A iránya között. A fordítás a LineString koordinátasorrendjét, illetve MultiLineString esetén a vonalszakaszok sorrendjét és irányát is megfordítja. Az A/B jelölés kizárólag a betöltött geometria két végére utal, nem hivatalos túrakezdő- és célpontra. Navigáció közben az irány nem módosítható; leállítás után választható újra.
