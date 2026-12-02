@@ -28,7 +28,7 @@ Arguments:
 
 The script writes to `data/packages/{iso2}.pmtiles` by default. Override the directory with `PACKAGE_DIR=/absolute/path`.
 
-The archive is first written to a temporary filename. The existing published package is replaced only after Planetiler exits successfully and a non-empty output exists. A SHA-256 sidecar file is generated.
+The archive is first written to a temporary filename. The existing published package is replaced only after Planetiler exits successfully and a non-empty output exists. A SHA-256 sidecar file is generated. The API exposes this checksum in its package catalogue, and the browser verifies the full archive incrementally before marking it installed. Packages without a valid sidecar checksum are not downloadable from the UI.
 
 ## Publish to the running API
 
@@ -38,4 +38,4 @@ The Compose deployment bind-mounts the host `./data` directory at `/data` in the
 
 Planetiler's built-in OpenMapTiles profile is intended to match the layer names currently used by the offline MapLibre style. Validate each generated archive in a test deployment before distributing it. Keep OpenStreetMap attribution visible and comply with the ODbL and the data provider's terms.
 
-This script does not automatically publish the package to the running Docker volume, and it does not yet update a central package catalogue or verify the checksum in the browser.
+The script does not cryptographically sign the checksum: SHA-256 detects corruption and mismatched files, but it does not prove who published the archive.
