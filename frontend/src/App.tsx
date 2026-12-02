@@ -610,13 +610,8 @@ export default function App() {
         match.distanceFromRoute,
       );
       if (arrivalStateRef.current.arrived) {
-        if (navigationWatchRef.current !== null) {
-          navigator.geolocation.clearWatch(navigationWatchRef.current);
-          navigationWatchRef.current = null;
-        }
-        setNavigationActive(false);
         setNavigationArrivedAt(Date.now());
-        setStatus('Megérkeztél a túraútvonal végére. A navigáció összegzése elérhető.');
+        setStatus('Elérted a jelenleg betöltött útvonalgeometria végét. Ez nem feltétlenül a teljes túra végpontja.');
         return;
       }
       offRouteStateRef.current = updateOffRouteState(offRouteStateRef.current, match.distanceFromRoute);
@@ -1016,9 +1011,9 @@ export default function App() {
               <span>{Math.round(navigationMatch.progressMeters / Math.max(1, navigationMatch.totalMeters) * 100)}% teljesítve</span>
             </div>}
             {navigationArrivedAt !== null && <div className="navigation-arrival">
-              <b>Megérkeztél!</b>
+              <b>A betöltött szakasz végpontjához értél</b>
               <span>Navigációs idő: {Math.max(0, Math.round((navigationArrivedAt - (navigationStartedAt ?? navigationArrivedAt)) / 60000))} perc</span>
-              <span>Teljesített útvonal: {((navigationMatch?.progressMeters ?? 0) / 1000).toFixed(2)} km</span>
+              <span>Betöltött geometria: {((navigationMatch?.progressMeters ?? 0) / 1000).toFixed(2)} km</span>
             </div>}
             {navigationOffRoute && <p className="navigation-warning">Eltértél a kijelölt útvonaltól. Ellenőrizd a térképet!</p>}
             {navigationActive && <button className="secondary-button" onClick={() => setFollowLocation(value => !value)}>{followLocation ? 'GPS-követés kikapcsolása' : 'GPS-követés bekapcsolása'}</button>}
@@ -1027,7 +1022,7 @@ export default function App() {
               : <button className="primary-button" onClick={startNavigation}>Navigáció indítása</button>}
             <button className="secondary-button" onClick={() => { stopNavigation(); setSelectedRoute(null); setNavigationMatch(null); }}>Útvonal kijelölésének törlése</button>
           </> : <p>Kattints egy betöltött túraútvonalra a térképen a navigáció indításához.</p>}
-          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. A célba érkezést három, az útvonal végétől legfeljebb 30 méterre és az útvonaltól legfeljebb 35 méterre mért GPS-fix erősíti meg. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje nem minden esetben alkalmas erre.</p>
+          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. A betöltött geometria utolsó pontjának közelségét három, attól legfeljebb 30 méterre és a vonaltól legfeljebb 35 méterre mért GPS-fix jelzi. Mivel a térképadat viewport szerint vágott lehet, ez nem igazolja a teljes túra végét. 50 méternél nagyobb eltérés három egymást követő GPS-fix után jelez; a figyelmeztetés két, 35 méteren belüli fix után oldódik fel. A GPS-követés a térképet a helyzetedhez igazítja, és kikapcsolható. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje nem minden esetben alkalmas erre.</p>
         </div> : panel === 'track' ? <div className="panel-content">
           <b>GPS-alapú túranapló</b>
           {currentTrack ? <>
