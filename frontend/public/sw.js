@@ -76,6 +76,7 @@ async function offlinePackageResponse(request, code) {
     'Content-Type': 'application/vnd.pmtiles',
     'Content-Length': String(body.byteLength),
     'Cache-Control': 'no-store',
+    'ETag': `\"${meta.sha256}\"`,
   };
   if (status === 206) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
   return new Response(body, { status, headers });
