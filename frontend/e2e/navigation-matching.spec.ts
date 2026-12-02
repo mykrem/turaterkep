@@ -113,3 +113,21 @@ test('does not invent an ordering through a three-way OSM junction', () => {
   });
   expect(geometry.coordinates).toHaveLength(3);
 });
+
+
+test('reverses a LineString for opposite-direction navigation', async () => {
+  const { reverseRouteGeometry } = await import('../src/navigation');
+  const line: GeoJSON.LineString = { type: 'LineString', coordinates: [[19, 47], [19.01, 47], [19.02, 47]] };
+  const reversed = reverseRouteGeometry(line) as GeoJSON.LineString;
+  expect(reversed.coordinates).toEqual([[19.02, 47], [19.01, 47], [19, 47]]);
+  const forwardMatch = matchPositionToRoute(line, [19.005, 47])!;
+  const reverseMatch = matchPositionToRoute(reversed, [19.005, 47])!;
+  expect(forwardMatch.remainingMeters).toBeLessThan(reverseMatch.remainingMeters);
+});
+
+test('reverses MultiLineString member order and each member direction', async () => {
+  const { reverseRouteGeometry } = await import('../src/navigation');
+  const geometry: GeoJSON.MultiLineString = { type: 'MultiLineString', coordinates: [[[19, 47], [19.01, 47]], [[19.01, 47], [19.02, 47]]] };
+  const reversed = reverseRouteGeometry(geometry) as GeoJSON.MultiLineString;
+  expect(reversed.coordinates).toEqual([[[19.02, 47], [19.01, 47]], [[19.01, 47], [19, 47]]]);
+});
