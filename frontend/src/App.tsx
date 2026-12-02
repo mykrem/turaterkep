@@ -14,6 +14,14 @@ import {
   CountryRouteIndex,
   RouteChunkDescriptor,
   OfflinePackageMeta,
+  TrackPoint,
+  SavedTrack,
+  appendTrackPoint,
+  createTrack,
+  deleteTrack,
+  getTrackPoints,
+  listTracks,
+  updateTrack,
 } from './offlineStore';
 
 type RouteProperties = {
@@ -169,6 +177,10 @@ export default function App() {
   const routeDataRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>>({ type: 'FeatureCollection', features: [] });
   const downloadControllers = useRef<Record<string, AbortController>>({});
   const routeRequestRef = useRef<AbortController | null>(null);
+  const geolocationWatchRef = useRef<number | null>(null);
+  const trackPointsRef = useRef<TrackPoint[]>([]);
+  const lastTrackPointRef = useRef<TrackPoint | null>(null);
+  const livePositionRef = useRef<TrackPoint | null>(null);
   const routeRequestIdRef = useRef(0);
   const routeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const routeLoadEnabledRef = useRef(false);
@@ -179,15 +191,234 @@ export default function App() {
   const [routesVisible, setRoutesVisible] = useState(true);
   const [officialVisible, setOfficialVisible] = useState(true);
   const [status, setStatus] = useState('Térkép betöltése…');
-  const [panel, setPanel] = useState<'layers' | 'offline' | null>(null);
+  const [panel, setPanel] = useState<'layers' | 'offline' | 'track' | null>(null);
   const [packages, setPackages] = useState<CountryPackage[]>([]);
   const [installed, setInstalled] = useState<OfflinePackageMeta[]>([]);
   const [downloads, setDownloads] = useState<Record<string, DownloadState>>({});
   const [packagesLoading, setPackagesLoading] = useState(false);
   const [packageError, setPackageError] = useState('');
   const [offlineCountry, setOfflineCountry] = useState<string | null>(null);
+  const [currentTrack, setCurrentTrack] = useState<SavedTrack | null>(null);
+  const [savedTracks, setSavedTracks] = useState<SavedTrack[]>([]);
+  const [trackPoints, setTrackPoints] = useState<TrackPoint[]>([]);
+  const [trackPanelLoading, setTrackPanelLoading] = useState(false);
   offlineCountryRef.current = offlineCountry;
   mapReadyRef.current = mapReady;
+
+ 
+  function haversineDistance(first: TrackPoint, second: TrackPoint): number {
+    const radians = (value: number) => value * Math.PI / 180;
+    const dLat = radians(second.latitude - first.latitude);
+    const dLon = radians(second.longitude - first.longitude);
+    const a = Math.sin(dLat / 2) ** 2 +
+      Math.cos(radians(first.latitude)) * Math.cos(radians(second.latitude)) *
+      Math.sin(dLon / 2) ** 2;
+    return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function addTrackLayers(map: MapLibreMap) {
+    if (!map.getSource('recorded-track')) {
+      map.addSource('recorded-track', {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: trackPointsRef.current.map(point => [point.longitude, point.latitude]) },
+        },
+      });
+    }
+    if (!map.getLayer('recorded-track-line')) {
+      map.addLayer({
+        id: 'recorded-track-line', type: 'line', source: 'recorded-track',
+        paint: { 'line-color': '#d65b35', 'line-width': 4, 'line-opacity': 0.95 },
+      });
+    }
+    if (!map.getSource('live-position')) {
+      map.addSource('live-position', {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: livePositionRef.current ? [{
+            type: 'Feature', properties: {},
+            geometry: { type: 'Point', coordinates: [livePositionRef.current.longitude, livePositionRef.current.latitude] },
+          }] : [],
+        },
+      });
+    }
+    if (!map.getLayer('live-position-dot')) {
+      map.addLayer({
+        id: 'live-position-dot', type: 'circle', source: 'live-position',
+        paint: { 'circle-radius': 7, 'circle-color': '#2878d0', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
+      });
+    }
+  }
+
+  function refreshTrackMap() {
+    const map = mapRef.current;
+    if (!map) return;
+    const line = map.getSource('recorded-track') as maplibregl.GeoJSONSource | undefined;
+    line?.setData({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: trackPointsRef.current.map(point => [point.longitude, point.latitude]) },
+    });
+    const position = map.getSource('live-position') as maplibregl.GeoJSONSource | undefined;
+    position?.setData({
+      type: 'FeatureCollection',
+      features: livePositionRef.current ? [{
+        type: 'Feature', properties: {},
+        geometry: { type: 'Point', coordinates: [livePositionRef.current.longitude, livePositionRef.current.latitude] },
+      }] : [],
+    });
+  }
+
+  function stopGpsWatch() {
+    if (geolocationWatchRef.current !== null) {
+      navigator.geolocation.clearWatch(geolocationWatchRef.current);
+      geolocationWatchRef.current = null;
+    }
+  }
+
+  async function reloadSavedTracks() {
+    const tracks = await listTracks();
+    setSavedTracks(tracks.sort((a, b) => b.startedAt - a.startedAt));
+  }
+
+  function startGpsWatch(trackId: string) {
+    if (!navigator.geolocation) {
+      setStatus('A böngésző nem támogatja a GPS-helymeghatározást.');
+      return;
+    }
+    stopGpsWatch();
+    geolocationWatchRef.current = navigator.geolocation.watchPosition(async position => {
+      const point: TrackPoint = {
+        longitude: position.coords.longitude,
+        latitude: position.coords.latitude,
+        timestamp: position.timestamp || Date.now(),
+        altitude: position.coords.altitude,
+        accuracy: position.coords.accuracy,
+      };
+      livePositionRef.current = point;
+      refreshTrackMap();
+      if (point.accuracy > 50) {
+        setStatus(`GPS-jel gyenge (±${Math.round(point.accuracy)} m); a pontot nem mentettem.`);
+        return;
+      }
+      const previous = lastTrackPointRef.current;
+      if (previous && point.timestamp - previous.timestamp < 5000 && haversineDistance(previous, point) < 3) return;
+      lastTrackPointRef.current = point;
+      try {
+        const updated = await appendTrackPoint(trackId, point);
+        trackPointsRef.current = [...trackPointsRef.current, point];
+        setTrackPoints(trackPointsRef.current);
+        setCurrentTrack(updated);
+        refreshTrackMap();
+        setStatus(`Túra rögzítése • ${updated.pointCount} GPS-pont • ${(updated.distanceMeters / 1000).toFixed(2)} km`);
+      } catch (error) {
+        setStatus('A GPS-pont mentése nem sikerült: ' + (error instanceof Error ? error.message : 'ismeretlen hiba'));
+      }
+    }, async error => {
+      stopGpsWatch();
+      const tracks = await listTracks();
+      const track = tracks.find(item => item.id === trackId);
+      if (track) {
+        const paused = { ...track, status: 'paused' as const, updatedAt: Date.now() };
+        await updateTrack(paused);
+        setCurrentTrack(paused);
+        await reloadSavedTracks();
+      }
+      setStatus(error.code === error.PERMISSION_DENIED
+        ? 'A helymeghatározási engedélyt megtagadtad; a túra szünetel.'
+        : 'A GPS-jel megszakadt; a túra szünetel.');
+    }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+  }
+
+  async function beginTrack() {
+    try {
+      const now = new Date();
+      const name = `Túra ${now.toLocaleDateString('hu-HU')} ${now.toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' })}`;
+      const track = await createTrack(name);
+      trackPointsRef.current = [];
+      lastTrackPointRef.current = null;
+      livePositionRef.current = null;
+      setTrackPoints([]);
+      setCurrentTrack(track);
+      startGpsWatch(track.id);
+      setStatus('Túra rögzítése elindult. A GPS-engedély szükséges.');
+    } catch (error) {
+      setStatus('A túra indítása nem sikerült: ' + (error instanceof Error ? error.message : 'ismeretlen hiba'));
+    }
+  }
+
+  async function pauseTrack() {
+    if (!currentTrack) return;
+    stopGpsWatch();
+    const paused = { ...currentTrack, status: 'paused' as const, updatedAt: Date.now() };
+    await updateTrack(paused);
+    setCurrentTrack(paused);
+    await reloadSavedTracks();
+    setStatus('Túra szüneteltetve. A rögzített pontok helyben elmentve.');
+  }
+
+  async function resumeTrack() {
+    if (!currentTrack) return;
+    const recording = { ...currentTrack, status: 'recording' as const, updatedAt: Date.now() };
+    await updateTrack(recording);
+    setCurrentTrack(recording);
+    startGpsWatch(recording.id);
+    setStatus('Túra rögzítése folytatódik.');
+  }
+
+  async function finishTrack() {
+    if (!currentTrack) return;
+    stopGpsWatch();
+    const completed = { ...currentTrack, status: 'completed' as const, endedAt: Date.now(), updatedAt: Date.now() };
+    await updateTrack(completed);
+    setCurrentTrack(completed);
+    await reloadSavedTracks();
+    setStatus(`Túra mentve • ${completed.pointCount} GPS-pont • ${(completed.distanceMeters / 1000).toFixed(2)} km`);
+  }
+
+  async function exportTrack(track: SavedTrack) {
+    const points = await getTrackPoints(track.id);
+    const escapeXml = (value: string) => value.replace(/[<>&'"]/g, character => ({
+      '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;',
+    })[character] ?? character);
+    const coordinates = points.map(point =>
+      `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitude === null ? '' : `<ele>${point.altitude}</ele>`}<time>${new Date(point.timestamp).toISOString()}</time></trkpt>`,
+    ).join('');
+    const gpx = `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Túratérkép" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${escapeXml(track.name)}</name><trkseg>${coordinates}</trkseg></trk></gpx>`;
+    const url = URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${track.name.replace(/[^a-z0-9-_]+/gi, '-')}.gpx`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function showTrack(track: SavedTrack) {
+    stopGpsWatch();
+    const points = await getTrackPoints(track.id);
+    trackPointsRef.current = points;
+    lastTrackPointRef.current = points[points.length - 1] ?? null;
+    setTrackPoints(points);
+    setCurrentTrack(track);
+    refreshTrackMap();
+    if (points.length > 0) mapRef.current?.flyTo({ center: [points[0].longitude, points[0].latitude], zoom: 13 });
+  }
+
+  async function removeTrack(trackId: string) {
+    if (currentTrack?.id === trackId && currentTrack.status === 'recording') stopGpsWatch();
+    await deleteTrack(trackId);
+    if (currentTrack?.id === trackId) {
+      setCurrentTrack(null);
+      trackPointsRef.current = [];
+      lastTrackPointRef.current = null;
+      setTrackPoints([]);
+      refreshTrackMap();
+    }
+    await reloadSavedTracks();
+  }
 
   function cancelRouteLoad() {
     if (routeDebounceRef.current !== null) {
@@ -248,6 +479,7 @@ export default function App() {
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
     map.on('style.load', () => {
       addRouteLayers(map);
+      addTrackLayers(map);
       setMapReady(true);
     });
     map.on('error', event => {
@@ -256,6 +488,7 @@ export default function App() {
     map.on('moveend', () => scheduleRouteLoad());
     return () => {
       cancelRouteLoad();
+      stopGpsWatch();
       map.remove();
       maplibregl.removeProtocol('pmtiles');
       mapRef.current = null;
@@ -268,6 +501,33 @@ export default function App() {
     if (map.getLayer('hiking-routes-line')) map.setLayoutProperty('hiking-routes-line', 'visibility', routesVisible ? 'visible' : 'none');
     if (map.getLayer('official-routes-line')) map.setLayoutProperty('official-routes-line', 'visibility', officialVisible ? 'visible' : 'none');
   }, [routesVisible, officialVisible, mapReady]);
+
+ 
+  useEffect(() => {
+    let active = true;
+    listTracks().then(async tracks => {
+      if (!active) return;
+      const ordered = tracks.sort((a, b) => b.startedAt - a.startedAt);
+      setSavedTracks(ordered);
+      const unfinished = ordered.find(track => track.status !== 'completed');
+      if (unfinished) {
+        const paused = { ...unfinished, status: 'paused' as const, updatedAt: Date.now() };
+        await updateTrack(paused);
+        const points = await getTrackPoints(paused.id);
+        if (!active) return;
+        setCurrentTrack(paused);
+        trackPointsRef.current = points;
+        lastTrackPointRef.current = points[points.length - 1] ?? null;
+        setTrackPoints(points);
+        setSavedTracks(ordered.map(track => track.id === paused.id ? paused : track));
+      }
+    }).catch(error => setStatus('A mentett túrák betöltése nem sikerült: ' + (error instanceof Error ? error.message : 'ismeretlen hiba')));
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (mapReady) refreshTrackMap();
+  }, [mapReady, trackPoints]);
 
   useEffect(() => {
     if (panel !== 'offline') return;
@@ -595,15 +855,37 @@ export default function App() {
       <a className="brand" href="/" aria-label="Túratérkép főoldal"><span className="brand-mark">⌁</span><span>TÚRATÉRKÉP<small>EURÓPAI ÚTVONALTERVEZŐ</small></span></a>
       <div className="header-actions">
         <button className="icon-button" onClick={() => setPanel(panel === 'layers' ? null : 'layers')} aria-label="Rétegek">☷</button>
+        <button className="track-button" onClick={() => { setPanel(panel === 'track' ? null : 'track'); void reloadSavedTracks(); }}>● <span>Túra rögzítése</span></button>
         <button className="offline-button" onClick={() => setPanel(panel === 'offline' ? null : 'offline')}>↓ <span>Offline térképek</span></button>
       </div>
     </header>
     <section className="map-wrap"><div ref={mapNode} className="map" />
       <div className="map-search"><span>⌕</span><input aria-label="Hely keresése" placeholder="Hely, hegy vagy útvonal keresése" /></div>
-      <button className="locate" title="Saját pozíció" onClick={() => navigator.geolocation?.getCurrentPosition(p => mapRef.current?.flyTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 14 }), () => setStatus('A helymeghatározás nem engedélyezett.'))}>◎</button>
+      <button className="locate" title="Saját pozíció" aria-label="Saját pozíció" onClick={() => navigator.geolocation?.getCurrentPosition(p => { livePositionRef.current = { longitude: p.coords.longitude, latitude: p.coords.latitude, timestamp: p.timestamp, altitude: p.coords.altitude, accuracy: p.coords.accuracy }; refreshTrackMap(); mapRef.current?.flyTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 14 }); }, () => setStatus('A helymeghatározás nem engedélyezett.'))}>◎</button>
       {offlineCountry && <button className="online-map-button" onClick={restoreOnlineMap}>Vissza az online térképhez</button>}
-      {panel && <aside className="side-panel"><div className="panel-heading"><strong>{panel === 'layers' ? 'Térképrétegek' : 'Offline térképek'}</strong><button onClick={() => setPanel(null)}>×</button></div>
-        {panel === 'layers' ? <div className="panel-content">
+      {panel && <aside className="side-panel"><div className="panel-heading"><strong>{panel === 'layers' ? 'Térképrétegek' : panel === 'track' ? 'Túra rögzítése' : 'Offline térképek'}</strong><button onClick={() => setPanel(null)}>×</button></div>
+        {panel === 'track' ? <div className="panel-content">
+          <b>GPS-alapú túranapló</b>
+          {currentTrack ? <>
+            <p>{currentTrack.name}</p>
+            <div className="track-stats"><strong>{(currentTrack.distanceMeters / 1000).toFixed(2)} km</strong><span>{currentTrack.pointCount} GPS-pont</span><span>{currentTrack.status === 'recording' ? 'Rögzítés folyamatban' : currentTrack.status === 'paused' ? 'Szüneteltetve' : 'Befejezve'}</span></div>
+            {currentTrack.status === 'recording' && <button className="primary-button" onClick={() => void pauseTrack()}>Rögzítés szüneteltetése</button>}
+            {currentTrack.status === 'paused' && <button className="primary-button" onClick={() => void resumeTrack()}>Rögzítés folytatása</button>}
+            {currentTrack.status !== 'completed' && <button className="secondary-button" onClick={() => void finishTrack()}>Túra befejezése és mentése</button>}
+            {currentTrack.status === 'completed' && <button className="primary-button" onClick={() => void beginTrack()}>Új túra rögzítése</button>}
+            {currentTrack.pointCount > 0 && <button className="secondary-button" onClick={() => void exportTrack(currentTrack)}>GPX exportálása</button>}
+          </> : <>
+            <p>Indíts GPS-rögzítést. A pontok automatikusan az eszközön tárolódnak, internetkapcsolat nélkül is.</p>
+            <button className="primary-button" onClick={() => void beginTrack()}>Túra rögzítésének indítása</button>
+          </>}
+          <b className="section-label">Korábbi túrák</b>
+          {savedTracks.length === 0 && <p>Még nincs mentett túra.</p>}
+          {savedTracks.map(track => <div className="package-row" key={track.id}>
+            <span><b>{track.name}</b><small>{(track.distanceMeters / 1000).toFixed(2)} km · {track.pointCount} pont · {new Date(track.startedAt).toLocaleDateString('hu-HU')}</small></span>
+            <div className="package-actions"><button className="download-link" onClick={() => void showTrack(track)}>Megnyitás</button><button className="text-button" onClick={() => void exportTrack(track)} disabled={track.pointCount === 0}>GPX</button><button className="text-button" onClick={() => void removeTrack(track.id)}>Törlés</button></div>
+          </div>)}
+          <p className="note">A GPS-helymeghatározás HTTPS-kapcsolatot és böngészőengedélyt igényel. A gyenge, 50 méternél pontatlanabb GPS-fixeket a rendszer kihagyja. A rögzített túrák helyben maradnak; feltöltés nem történik.</p>
+        </div> : panel === 'layers' ? <div className="panel-content">
           <label className="toggle-row"><span><b>Egyéb OSM túraútvonalak</b><small>Nem hitelesített route=hiking relációk</small></span><input type="checkbox" checked={routesVisible} onChange={e => setRoutesVisible(e.target.checked)} /></label>
           <label className="toggle-row"><span><b>Hivatalos útvonalak</b><small>Forrással igazolt útvonalak</small></span><input type="checkbox" checked={officialVisible} onChange={e => setOfficialVisible(e.target.checked)} /></label>
           <button className="primary-button" onClick={() => loadRoutes()} disabled={!mapReady}>Útvonalak betöltése ezen a területen</button>
