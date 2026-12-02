@@ -208,3 +208,14 @@ The backup script writes a timestamped archive and SHA-256 sidecar under `backup
 ## Versioning and releases
 
 The current development version is recorded in `VERSION`; release notes are maintained in `CHANGELOG.md`. Releases use tags matching the exact version with a `v` prefix (for example, `v0.1.0-alpha.1`). Pushing such a tag runs the release validation workflow: frontend production build, backend tests and Chromium browser tests. A GitHub Release is published only when all validation steps pass. The current alpha version is not a stable production release; target-device installation and offline/GPS field testing remain outstanding.
+
+
+## Release preflight
+
+Before creating a version tag, run the release preflight on a machine with Docker Compose and Python 3 installed:
+
+```sh
+bash scripts/pre-release-check.sh
+```
+
+The check validates the version/changelog match, required container/deployment files, Compose configuration, shell scripts and Python maintenance script. The GitHub release workflow runs the same check before tests and image publication. A successful CI run builds the multi-architecture images, but the first published release still requires creating the matching `v` tag (or dispatching the release workflow with that tag).
