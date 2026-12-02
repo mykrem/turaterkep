@@ -59,6 +59,9 @@ python3 -m py_compile scripts/cleanup-route-versions.py scripts/verify-country-p
 python3 scripts/verify-country-package.py --self-test
 pass "Python karbantartó és offline csomagvalidátor"
 
+bash scripts/test-build-country-package.sh
+pass "PMTiles build és rollback teszt"
+
 if [[ -d data/packages ]] && find data/packages -type f -print -quit | grep -q .; then
   echo "INFO: helyi offline csomagfájlok vannak jelen; ezek nem részei a release image-nek."
 fi
