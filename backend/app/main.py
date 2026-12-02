@@ -128,7 +128,7 @@ async def offline_countries() -> dict[str, Any]:
         checksum = None
         try:
             import re
-            checksum_match = re.match(r"^([a-fA-F0-9]{64})\\s", checksum_file.read_text(encoding="utf-8"))
+            checksum_match = re.match(r"^([a-fA-F0-9]{64})\s", checksum_file.read_text(encoding="utf-8"))
             if checksum_match:
                 checksum = checksum_match.group(1).lower()
         except OSError:
