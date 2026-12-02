@@ -161,7 +161,13 @@ export async function getCachedRoutes(
       entry.bounds.east >= bounds.east,
     )
     .sort((a, b) => a.data.features.length - b.data.features.length || b.savedAt - a.savedAt);
-  return covering[0]?.data ?? null;
+  const match = covering[0];
+  if (!match) return null;
+  // Refresh recency on read so frequently reused views stay in the bounded LRU cache.
+  await transaction('route-cache', 'readwrite', tx =>
+    tx.objectStore('route-cache').put({ ...match, savedAt: Date.now() }),
+  );
+  return match.data;
 }
 
 export async function downloadCountryPackage(
