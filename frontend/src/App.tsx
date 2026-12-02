@@ -416,10 +416,12 @@ export default function App() {
           if (!isCurrent()) return;
 
           let routeIndex: CountryRouteIndex | null = null;
+          let routeIndexSha256: string | null = packageInfo?.routes_sha256 ?? null;
           if (packageInfo?.routes_indexed && packageInfo.routes_sha256) {
             const cachedIndex = await getCachedRouteIndex(country, packageInfo.routes_sha256);
             if (cachedIndex) {
               routeIndex = cachedIndex.index;
+              routeIndexSha256 = cachedIndex.sha256;
             } else {
               const indexResponse = await fetch(`/api/offline/countries/${country}/route-index`, {
                 signal: controller.signal,
@@ -431,10 +433,13 @@ export default function App() {
                 throw new Error('Az útvonal-index eltér a katalógusban megadott verziótól.');
               }
               routeIndex = await saveRouteIndex(country, packageInfo.routes_sha256, await indexResponse.arrayBuffer());
+              routeIndexSha256 = packageInfo.routes_sha256;
             }
           } else if (!packageInfo) {
             // No network catalogue: try the last locally verified index for offline use.
-            routeIndex = (await getCachedRouteIndex(country))?.index ?? null;
+            const cachedIndex = await getCachedRouteIndex(country);
+            routeIndex = cachedIndex?.index ?? null;
+            routeIndexSha256 = cachedIndex?.sha256 ?? null;
           }
 
           if (routeIndex) {
@@ -453,7 +458,7 @@ export default function App() {
               if (!isCurrent()) return null;
               try {
                 const chunkResponse = await fetch(
-                  `/api/offline/countries/${country}/route-chunks/${encodeURIComponent(chunk.id)}?index_sha256=${encodeURIComponent(packageInfo?.routes_sha256 ?? '')}`,
+                  `/api/offline/countries/${country}/route-chunks/${encodeURIComponent(chunk.id)}?index_sha256=${encodeURIComponent(routeIndexSha256 ?? '')}`,
                   { signal: controller.signal, cache: 'no-store' },
                 );
                 if (!chunkResponse.ok) throw new Error('HTTP ' + chunkResponse.status);
