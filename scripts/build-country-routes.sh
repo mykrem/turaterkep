@@ -54,6 +54,7 @@ for relation in payload.get("elements", []):
         "official_source": "",
         "official_verified_at": "",
     }
+    lines = []
     for member in relation.get("members", []):
         if member.get("type") != "way":
             continue
@@ -62,13 +63,14 @@ for relation in payload.get("elements", []):
             for point in member.get("geometry", [])
             if "lon" in point and "lat" in point
         ]
-        if len(coordinates) < 2:
-            continue
+        if len(coordinates) >= 2:
+            lines.append(coordinates)
+    if lines:
         features.append({
             "type": "Feature",
-            "id": f'{relation.get("id")}-{member.get("ref")}',
+            "id": str(relation.get("id")),
             "properties": properties,
-            "geometry": {"type": "LineString", "coordinates": coordinates},
+            "geometry": {"type": "MultiLineString", "coordinates": lines},
         })
 
 if not features:
