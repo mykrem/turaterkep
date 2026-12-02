@@ -254,11 +254,18 @@ export default function App() {
       }
       const data = await response.json() as GeoJSON.FeatureCollection<GeoJSON.LineString, RouteProperties>;
       routeDataRef.current = data;
-      await saveRouteCache(bounds, data);
+      let cacheSaved = true;
+      try {
+        await saveRouteCache(bounds, data);
+      } catch {
+        cacheSaved = false;
+      }
       const source = map.getSource('hiking-routes') as maplibregl.GeoJSONSource | undefined;
       source?.setData(data);
       const officialCount = data.features.filter(feature => feature.properties?.official).length;
-      setStatus(`Betöltve: ${data.features.length} szakasz, ebből ${officialCount} hivatalos • helyi gyorsítótár frissítve`);
+      setStatus(cacheSaved
+        ? `Betöltve: ${data.features.length} szakasz, ebből ${officialCount} hivatalos • offline mentés frissítve`
+        : `Betöltve: ${data.features.length} szakasz, ebből ${officialCount} hivatalos • offline mentés tárhelyhiány miatt kimaradt`);
     } catch (error) {
       try {
         const cached = await getCachedRoutes(bounds);
