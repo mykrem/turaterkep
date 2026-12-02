@@ -52,7 +52,7 @@ cleanup() { rm -rf "$LOCAL_STAGE"; }
 trap cleanup EXIT
 
 cp "$PACKAGE_DIR/hu.pmtiles" "$PACKAGE_DIR/hu.pmtiles.sha256" "$LOCAL_STAGE/"
-cp "$INDEX" "$INDEX.sha256" "$LOCAL_STAGE/hu.routes.index.json"
+cp "$INDEX" "$LOCAL_STAGE/hu.routes.index.json"
 cp "$INDEX.sha256" "$LOCAL_STAGE/hu.routes.index.json.sha256"
 cp -a "$PACKAGE_DIR/$VERSION_DIR" "$LOCAL_STAGE/"
 
