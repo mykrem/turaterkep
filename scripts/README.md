@@ -59,3 +59,6 @@ The generator deliberately sets `official=false` for every relation. An OSM hiki
 
 
 The route exporter creates one GeoJSON feature per OSM relation and combines its valid member-way geometries into a `MultiLineString`. Relation properties are stored once per route rather than duplicated on every way segment.
+
+
+The country GeoJSON remains a single source package on the server. The API serves viewport-clipped route geometry on demand, so the browser does not need to download the entire country's route dataset to open an offline basemap. Viewed route areas are stored in the bounded IndexedDB viewport cache and can be reopened offline.
