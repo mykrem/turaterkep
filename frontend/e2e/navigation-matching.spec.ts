@@ -97,5 +97,6 @@ test('keeps disconnected route components separate and measures progress on the 
   expect(geometry.coordinates).toHaveLength(2);
   const match = matchPositionToRoute(geometry, [19.1005, 47.1005]);
   expect(match?.lineIndex).toBe(1);
+  expect(match?.componentCount).toBe(2);
   expect(match?.totalMeters).toBeLessThan(150);
 });
