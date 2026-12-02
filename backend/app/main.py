@@ -223,7 +223,7 @@ async def download_country_routes(
     west: float | None = Query(None, ge=-180, le=180),
     north: float | None = Query(None, ge=-85, le=85),
     east: float | None = Query(None, ge=-180, le=180),
-) -> FileResponse | JSONResponse:
+) -> Any:
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
