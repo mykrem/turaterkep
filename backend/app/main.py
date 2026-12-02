@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 APP_DIR = Path(__file__).resolve().parent
@@ -272,6 +272,81 @@ def _load_indexed_route_chunks(code: str, south: float, west: float, north: floa
         return clipped
     except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         raise HTTPException(500, "Offline hiking route index or chunk is invalid") from exc
+
+
+def _read_country_route_index(code: str) -> tuple[dict[str, Any], bytes]:
+    index_file = (PACKAGE_DIR / f"{code}.routes.index.json").resolve()
+    if index_file.parent != PACKAGE_DIR.resolve() or not index_file.is_file():
+        raise HTTPException(404, "Indexed offline hiking routes are not available for this country")
+    try:
+        raw = index_file.read_bytes()
+        sidecar = index_file.with_suffix(index_file.suffix + ".sha256")
+        import re
+        match = re.match(r"^([a-fA-F0-9]{64})\\s", sidecar.read_text(encoding="utf-8"))
+        digest = hashlib.sha256(raw).hexdigest()
+        if not match or match.group(1).lower() != digest:
+            raise ValueError("Route index checksum mismatch")
+        index = json.loads(raw)
+        if index.get("format") != "tura-route-grid-v1" or not isinstance(index.get("chunks"), list):
+            raise ValueError("Invalid route index")
+        directory = index.get("directory", f"{code}.routes.d")
+        if not isinstance(directory, str) or Path(directory).name != directory or not directory.startswith(f"{code}.routes.") or not directory.endswith(".d"):
+            raise ValueError("Invalid route chunk directory")
+        return index, raw
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise HTTPException(500, "Offline hiking route index is invalid") from exc
+
+
+@app.get("/api/offline/countries/{country_code}/route-index")
+async def download_country_route_index(country_code: str) -> Response:
+    code = country_code.lower()
+    if len(code) != 2 or not code.isalpha():
+        raise HTTPException(400, "Country code must be a two-letter ISO code")
+    index, raw = _read_country_route_index(code)
+    digest = hashlib.sha256(raw).hexdigest()
+    return Response(
+        content=raw,
+        media_type="application/json",
+        headers={"X-Content-SHA256": digest, "Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/api/offline/countries/{country_code}/route-chunks/{chunk_id}")
+async def download_country_route_chunk(country_code: str, chunk_id: str) -> Response:
+    code = country_code.lower()
+    if len(code) != 2 or not code.isalpha():
+        raise HTTPException(400, "Country code must be a two-letter ISO code")
+    index, _ = _read_country_route_index(code)
+    matches = [item for item in index["chunks"] if str(item.get("id")) == chunk_id]
+    if len(matches) != 1:
+        raise HTTPException(404, "Route chunk not found")
+    chunk = matches[0]
+    filename = chunk.get("file", "")
+    if not isinstance(filename, str) or Path(filename).name != filename:
+        raise HTTPException(500, "Offline hiking route chunk metadata is invalid")
+    directory = index.get("directory", f"{code}.routes.d")
+    chunk_dir = (PACKAGE_DIR / directory).resolve()
+    file = (chunk_dir / filename).resolve()
+    if chunk_dir not in file.parents or not file.is_file():
+        raise HTTPException(404, "Offline hiking route chunk is not available")
+    try:
+        raw = file.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        expected_hash = chunk.get("sha256")
+        if not isinstance(expected_hash, str) or digest != expected_hash.lower():
+            raise ValueError("Route chunk checksum mismatch")
+        if chunk.get("size_bytes") is not None and len(raw) != chunk["size_bytes"]:
+            raise ValueError("Route chunk size mismatch")
+        payload = json.loads(raw)
+        if payload.get("type") != "FeatureCollection" or not isinstance(payload.get("features"), list):
+            raise ValueError("Invalid route chunk")
+    except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise HTTPException(500, "Offline hiking route chunk is invalid") from exc
+    return Response(
+        content=raw,
+        media_type="application/geo+json",
+        headers={"X-Content-SHA256": digest, "Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get("/api/offline/countries/{country_code}/routes")
