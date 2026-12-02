@@ -1,0 +1,117 @@
+export type OfflinePackageMeta = {
+  code: string;
+  sizeBytes: number;
+  chunkSize: number;
+  totalChunks: number;
+  downloadedChunks: number[];
+  completed: boolean;
+  updatedAt: number;
+};
+
+const DB_NAME = 'turaterkep-offline';
+const DB_VERSION = 1;
+const CHUNK_SIZE = 4 * 1024 * 1024;
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('packages')) db.createObjectStore('packages', { keyPath: 'code' });
+      if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks', { keyPath: ['code', 'index'] });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('Nem sikerült megnyitni az offline tárhelyet.'));
+  });
+}
+
+async function transaction<T>(stores: string[], mode: IDBTransactionMode, action: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, mode);
+    const request = action(tx);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB művelet sikertelen.'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB tranzakció megszakadt.'));
+    tx.oncomplete = () => db.close();
+  });
+}
+
+export async function listOfflinePackages(): Promise<OfflinePackageMeta[]> {
+  return await transaction('packages', 'readonly', tx => tx.objectStore('packages').getAll());
+}
+
+export async function downloadCountryPackage(
+  code: string,
+  sizeBytes: number,
+  downloadUrl: string,
+  onProgress: (received: number, total: number) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const existing = (await listOfflinePackages()).find(item => item.code === code);
+  const meta: OfflinePackageMeta = existing && existing.sizeBytes === sizeBytes
+    ? existing
+    : {
+        code, sizeBytes, chunkSize: CHUNK_SIZE, totalChunks: Math.ceil(sizeBytes / CHUNK_SIZE),
+        downloadedChunks: [], completed: false, updatedAt: Date.now(),
+      };
+
+  if (meta.completed) {
+    onProgress(sizeBytes, sizeBytes);
+    return;
+  }
+  await transaction('packages', 'readwrite', tx => tx.objectStore('packages').put(meta));
+  let received = meta.downloadedChunks.reduce((sum, index) => sum + Math.min(CHUNK_SIZE, sizeBytes - index * CHUNK_SIZE), 0);
+  onProgress(received, sizeBytes);
+
+  for (let index = 0; index < meta.totalChunks; index += 1) {
+    if (signal.aborted) throw new DOMException('A letöltés megszakítva.', 'AbortError');
+    if (meta.downloadedChunks.includes(index)) continue;
+    const start = index * CHUNK_SIZE;
+    const end = Math.min(sizeBytes - 1, start + CHUNK_SIZE - 1);
+    const response = await fetch(downloadUrl, {
+      headers: { Range: `bytes=${start}-${end}` },
+      signal,
+      cache: 'no-store',
+    });
+    if (response.status !== 206) {
+      throw new Error(response.status === 200
+        ? 'A szerver nem támogatja a folytatható Range letöltést.'
+        : `Letöltési hiba: HTTP ${response.status}`);
+    }
+    const contentRange = response.headers.get('Content-Range');
+    if (!contentRange?.startsWith(`bytes ${start}-${end}/`)) {
+      throw new Error('A szerver hibás Content-Range választ adott.');
+    }
+    const chunk = await response.blob();
+    if (chunk.size !== end - start + 1) throw new Error('A letöltött adatblokk mérete hibás.');
+    await transaction('chunks', 'readwrite', tx => tx.objectStore('chunks').put({ code, index, data: chunk }));
+    meta.downloadedChunks.push(index);
+    meta.updatedAt = Date.now();
+    await transaction('packages', 'readwrite', tx => tx.objectStore('packages').put(meta));
+    received += chunk.size;
+    onProgress(received, sizeBytes);
+  }
+
+  meta.completed = meta.downloadedChunks.length === meta.totalChunks;
+  meta.updatedAt = Date.now();
+  await transaction('packages', 'readwrite', tx => tx.objectStore('packages').put(meta));
+  if (!meta.completed) throw new Error('A csomag letöltése nem teljes.');
+}
+
+export async function deleteOfflinePackage(code: string): Promise<void> {
+  const db = await openDatabase();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['packages', 'chunks'], 'readwrite');
+    tx.objectStore('packages').delete(code);
+    const cursor = tx.objectStore('chunks').openCursor();
+    cursor.onsuccess = () => {
+      const item = cursor.result;
+      if (!item) return;
+      if ((item.value as { code: string }).code === code) item.delete();
+      item.continue();
+    };
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
