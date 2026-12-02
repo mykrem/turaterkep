@@ -25,7 +25,7 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-async function transaction<T>(stores: string[], mode: IDBTransactionMode, action: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
+async function transaction<T>(stores: string | string[], mode: IDBTransactionMode, action: (tx: IDBTransaction) => IDBRequest<T>): Promise<T> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, mode);
