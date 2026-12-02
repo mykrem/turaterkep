@@ -45,6 +45,7 @@ jobs:
           bash -n scripts/backup-data.sh
           bash -n scripts/verify-deployment.sh
           bash -n scripts/install-raspberry-pi.sh
+          bash -n scripts/cleanup-route-versions-container.sh
           bash -n scripts/health-check.sh
           bash -n scripts/build-country-package.sh
           bash -n scripts/build-country-routes.sh
