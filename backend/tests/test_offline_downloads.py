@@ -163,6 +163,7 @@ def test_country_route_endpoint_requires_all_viewport_bounds(tmp_path, monkeypat
 
 
 def test_country_route_endpoint_uses_only_intersecting_spatial_chunks(tmp_path, monkeypatch):
+    import hashlib
     import json
 
     package_dir = tmp_path / "packages"
@@ -187,14 +188,20 @@ def test_country_route_endpoint_uses_only_intersecting_spatial_chunks(tmp_path, 
             "geometry": {"type": "MultiLineString", "coordinates": [[[25.1, 47.1], [25.2, 47.2]]]},
         }],
     }
-    (chunk_dir / "g18_47.geojson").write_text(json.dumps(nearby), encoding="utf-8")
-    (chunk_dir / "g25_47.geojson").write_text(json.dumps(distant), encoding="utf-8")
+    chunk_records = []
+    for filename, bounds, payload in [
+        ("g18_47.geojson", (18, 47, 19, 48), nearby),
+        ("g25_47.geojson", (25, 47, 26, 48), distant),
+    ]:
+        raw = json.dumps(payload).encode("utf-8")
+        (chunk_dir / filename).write_bytes(raw)
+        west, south, east, north = bounds
+        chunk_records.append({
+            "file": filename, "west": west, "south": south, "east": east, "north": north,
+            "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+        })
     (package_dir / "hu.routes.index.json").write_text(json.dumps({
-        "format": "tura-route-grid-v1",
-        "chunks": [
-            {"file": "g18_47.geojson", "west": 18, "south": 47, "east": 19, "north": 48},
-            {"file": "g25_47.geojson", "west": 25, "south": 47, "east": 26, "north": 48},
-        ],
+        "format": "tura-route-grid-v1", "chunks": chunk_records,
     }), encoding="utf-8")
     monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
 
