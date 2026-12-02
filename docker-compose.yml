@@ -29,7 +29,7 @@ services:
       MAX_BBOX_AREA: ${MAX_BBOX_AREA:-25}
       OVERPASS_URL: ${OVERPASS_URL:-https://overpass-api.de/api/interpreter}
     volumes:
-      - turaterkep-data:/data
+      - ./data:/data
     expose:
       - "8000"
     healthcheck:
@@ -38,6 +38,3 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-
-volumes:
-  turaterkep-data:
