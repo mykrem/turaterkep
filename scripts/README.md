@@ -144,7 +144,7 @@ On a workstation/server with sufficient RAM and disk:
 bash scripts/build-hungary-packages.sh
 ```
 
-This creates the Hungary PMTiles basemap and spatially indexed hiking route package. To build only route data, use `--routes-only`. Planetiler's default heap is 3 GiB; override with `PLANETILER_HEAP`. Copy the completed `data/packages/hu*` artifacts to the Pi's `data/packages/` directory. The helper does not run automatically during installation.
+This creates the Hungary PMTiles basemap and spatially indexed hiking route package. To build only route data, use `--routes-only`. Planetiler's default heap is 3 GiB; override with `PLANETILER_HEAP`. Copy the completed `data/packages/hu*` artifacts to the Pi's `data/packages/` directory. The helper validates the generated artifacts before reporting success. The helper does not run automatically during installation.
 
 
 ## Release preflight
@@ -173,5 +173,13 @@ Run its built-in fixture test with:
 ```sh
 python3 scripts/verify-country-package.py --self-test
 ```
+
+When only route data has been generated, validate it without requiring a PMTiles basemap:
+
+```sh
+python3 scripts/verify-country-package.py data/packages --country hu --routes-only
+```
+
+The Hungary convenience builder runs the appropriate validation mode automatically after generation.
 
 The deployment health-check runs this validator automatically when `data/packages/hu.pmtiles` is present. If the Hungary package is absent, the health-check reports that fact without treating an otherwise healthy application as failed.
