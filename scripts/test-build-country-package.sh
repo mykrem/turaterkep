@@ -10,12 +10,16 @@ cat > "$TEMP_ROOT/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 output=""
+mount=""
+previous=""
 for arg in "$@"; do
   case "$arg" in
     --output=*) output="${arg#--output=}" ;;
+    *:/build) mount="${arg%:/build}" ;;
   esac
 done
-[[ -n "$output" ]] || { echo "missing --output" >&2; exit 90; }
+[[ -n "$output" && -n "$mount" ]] || { echo "missing --output or /build mount" >&2; exit 90; }
+output="$mount/${output#/build/}"
 case "${FAKE_DOCKER_MODE:-success}" in
   fail) exit 42 ;;
   invalid) printf 'not a pmtiles archive' > "$output" ;;
