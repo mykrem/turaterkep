@@ -87,3 +87,76 @@ test('offline route data persists and PMTiles ranges work without network', asyn
   expect(offlineRange.bytes).toEqual(Array.from({ length: 11 }, (_, index) => (4194300 + index) % 251));
   await context.setOffline(false);
 });
+
+
+test('main map loads hiking routes through the API and exposes layer controls', async ({ page }) => {
+  await page.route('https://tile.openstreetmap.org/**', route => route.abort());
+  await page.route('**/api/routes?*', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        id: 'relation-123',
+        properties: {
+          relation_id: 123,
+          name: 'Teszt körtúra',
+          ref: 'TEST-1',
+          network: 'lwn',
+          operator: '',
+          osmc_symbol: '',
+          distance: '12',
+          official: false,
+          official_source: '',
+          official_verified_at: '',
+        },
+        geometry: {
+          type: 'MultiLineString',
+          coordinates: [[[19.0, 47.5], [19.1, 47.6]]],
+        },
+      }],
+    }),
+  }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Rétegek' }).click();
+  const loadRoutes = page.getByRole('button', { name: 'Útvonalak betöltése ezen a területen' });
+  await expect(loadRoutes).toBeEnabled({ timeout: 15_000 });
+  await loadRoutes.click();
+  await expect(page.locator('.statusbar')).toContainText('Betöltve: 1 útvonal');
+  await expect(page.locator('.statusbar')).toContainText('offline mentés frissítve');
+  await expect(page.getByText('Egyéb OSM túraútvonalak')).toBeVisible();
+  await expect(page.getByText('Hivatalos útvonalak')).toBeVisible();
+});
+
+test('offline panel lists server packages and blocks packages without checksums', async ({ page }) => {
+  await page.route('https://tile.openstreetmap.org/**', route => route.abort());
+  await page.route('**/api/offline/countries', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      count: 1,
+      packages: [{
+        code: 'hu',
+        name: 'HU',
+        format: 'pmtiles',
+        size_bytes: 2 * 1024 * 1024,
+        sha256: null,
+        download_url: '/api/offline/countries/hu/download',
+        routes_size_bytes: null,
+        routes_sha256: null,
+        routes_version: null,
+        routes_download_url: null,
+        routes_indexed: false,
+      }],
+    }),
+  }));
+
+  await page.goto('/');
+  await page.getByRole('button', { name: /Offline térképek/ }).click();
+  const packageRow = page.locator('.package-row').filter({ hasText: 'HU' });
+  await expect(packageRow).toBeVisible();
+  await expect(packageRow).toContainText('Hiányzó SHA-256');
+  await expect(packageRow.getByRole('button', { name: 'Nem ellenőrzött' })).toBeDisabled();
+});
