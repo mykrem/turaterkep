@@ -381,9 +381,10 @@ export default function App() {
 
   async function exportTrack(track: SavedTrack) {
     const points = await getTrackPoints(track.id);
-    const escapeXml = (value: string) => value.replace(/[<>&'"]/g, character => ({
+    const xmlReplacements: Record<string, string> = {
       '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;',
-    })[character] ?? character);
+    };
+    const escapeXml = (value: string) => value.replace(/[<>&'"]/g, character => xmlReplacements[character] ?? character);
     const coordinates = points.map(point =>
       `<trkpt lat="${point.latitude}" lon="${point.longitude}">${point.altitude === null ? '' : `<ele>${point.altitude}</ele>`}<time>${new Date(point.timestamp).toISOString()}</time></trkpt>`,
     ).join('');
@@ -397,7 +398,8 @@ export default function App() {
   }
 
   async function showTrack(track: SavedTrack) {
-    stopGpsWatch();
+    if (currentTrack?.status === 'recording') await pauseTrack();
+    else stopGpsWatch();
     const points = await getTrackPoints(track.id);
     trackPointsRef.current = points;
     lastTrackPointRef.current = points[points.length - 1] ?? null;
