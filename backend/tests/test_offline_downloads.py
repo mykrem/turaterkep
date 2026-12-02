@@ -237,3 +237,70 @@ def test_country_route_endpoint_falls_back_to_legacy_geojson_without_index(tmp_p
 
     assert response.status_code == 200
     assert response.json()["features"][0]["id"] == "legacy"
+
+
+def test_country_route_index_and_chunk_endpoints_verify_and_serve_data(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    package_dir = tmp_path / "packages"
+    chunk_dir = package_dir / "hu.routes.test.d"
+    chunk_dir.mkdir(parents=True)
+    chunk_data = {
+        "type": "FeatureCollection",
+        "features": [{
+            "type": "Feature", "id": "42",
+            "properties": {"name": "Indexed trail", "official": False},
+            "geometry": {"type": "MultiLineString", "coordinates": [[[18, 47], [18.1, 47.1]]]},
+        }],
+    }
+    raw_chunk = json.dumps(chunk_data, separators=(",", ":")).encode()
+    (chunk_dir / "g18_47.geojson").write_bytes(raw_chunk)
+    index_data = {
+        "format": "tura-route-grid-v1",
+        "directory": "hu.routes.test.d",
+        "chunks": [{
+            "id": "18:47", "file": "g18_47.geojson",
+            "west": 18, "south": 47, "east": 19, "north": 48,
+            "size_bytes": len(raw_chunk), "sha256": hashlib.sha256(raw_chunk).hexdigest(),
+        }],
+    }
+    raw_index = json.dumps(index_data, separators=(",", ":")).encode()
+    index_file = package_dir / "hu.routes.index.json"
+    index_file.write_bytes(raw_index)
+    (package_dir / "hu.routes.index.json.sha256").write_text(
+        f"{hashlib.sha256(raw_index).hexdigest()}  hu.routes.index.json\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    client = TestClient(app)
+    index_response = client.get("/api/offline/countries/hu/route-index")
+    chunk_response = client.get("/api/offline/countries/hu/route-chunks/18:47")
+
+    assert index_response.status_code == 200
+    assert index_response.content == raw_index
+    assert index_response.headers["x-content-sha256"] == hashlib.sha256(raw_index).hexdigest()
+    assert chunk_response.status_code == 200
+    assert chunk_response.content == raw_chunk
+    assert chunk_response.headers["x-content-sha256"] == hashlib.sha256(raw_chunk).hexdigest()
+    assert chunk_response.headers["content-type"].startswith("application/geo+json")
+
+
+def test_country_route_index_endpoint_rejects_invalid_checksum(tmp_path, monkeypatch):
+    import json
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    index_file = package_dir / "hu.routes.index.json"
+    index_file.write_text(json.dumps({"format": "tura-route-grid-v1", "chunks": []}), encoding="utf-8")
+    (package_dir / "hu.routes.index.json.sha256").write_text(
+        f"{'0' * 64}  hu.routes.index.json\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    response = TestClient(app).get("/api/offline/countries/hu/route-index")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Offline hiking route index is invalid"
