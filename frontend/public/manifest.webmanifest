@@ -1,0 +1,12 @@
+{
+  "name": "Túratérkép – Európa",
+  "short_name": "Túratérkép",
+  "description": "OpenStreetMap-alapú európai túratérkép.",
+  "lang": "hu",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f5f1",
+  "theme_color": "#17251e",
+  "icons": [{ "src": "/icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
