@@ -19,7 +19,7 @@ All persistent Túratérkép application components run in Docker Compose contai
 - `turaterkep`: Nginx frontend.
 - `turaterkep-api`: FastAPI backend.
 
-No host-installed Python, Node.js, Nginx, database, application daemon, cron job, or application systemd service is required. The only persistent host service required by the deployment is the Docker Engine daemon (with containerd as its runtime dependency). Do not enable the optional route-cleanup systemd timer on the host. Run maintenance as a one-off Docker container or from a workstation instead.
+No host-installed Python, Node.js, Nginx, database, application daemon, cron job, or application systemd service is required. The only persistent host service required by the deployment is the Docker Engine daemon (with containerd as its runtime dependency). Do not enable the optional route-cleanup systemd timer on the host. Run maintenance with `bash scripts/cleanup-route-versions-container.sh`; it executes inside the API image. No host Python, cron, or application systemd service is needed.
 
 Docker publishes only the configured frontend port; the API remains on the internal Compose network. Use HTTPS through a trusted reverse proxy or tunnel before enabling browser GPS features. Do not expose the FastAPI port directly to the internet.
 
