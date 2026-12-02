@@ -520,7 +520,12 @@ export default function App() {
       setMapReady(true);
     });
     map.on('error', event => {
-      if (event.error) setStatus('Térképhiba: ' + event.error.message);
+      if (!event.error) return;
+      const message = event.error.message || '';
+      // Raster basemap requests can fail intentionally while offline or in
+      // GPS-recording tests. They must not overwrite application workflow status.
+      if (message.includes('tile.openstreetmap.org') || message.includes('AJAXError: Failed to fetch')) return;
+      setStatus('Térképhiba: ' + message);
     });
     map.on('moveend', () => {
       // GPS camera-follow movement must not trigger a fresh Overpass/chunk load on every fix.
