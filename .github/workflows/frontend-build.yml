@@ -50,7 +50,8 @@ jobs:
           bash -n scripts/build-country-routes.sh
           bash -n scripts/build-hungary-packages.sh
           bash -n scripts/pre-release-check.sh
-          python3 -m py_compile scripts/cleanup-route-versions.py
+          python3 -m py_compile scripts/cleanup-route-versions.py scripts/verify-country-package.py
+          python3 scripts/verify-country-package.py --self-test
           docker compose config --quiet
       - name: Exercise backup archive and checksum
         run: |
