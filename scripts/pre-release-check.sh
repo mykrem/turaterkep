@@ -20,6 +20,11 @@ if [[ -n "${RELEASE_REF:-}" && "$RELEASE_REF" != "$TAG" ]]; then
   fail "A release ref ($RELEASE_REF) nem egyezik a VERSION fájllal ($TAG)."
 fi
 pass "Verzió: $TAG"
+ENV_VERSION="$(sed -n 's/^TURATERKEP_VERSION=//p' .env.example | tail -n 1)"
+[[ "$ENV_VERSION" == "$TAG" ]] || fail ".env.example verziója ($ENV_VERSION) nem egyezik a release taggel ($TAG)."
+grep -Fq 'image: ghcr.io/mykrem/turaterkep/frontend:${TURATERKEP_VERSION:-v'"$VERSION_VALUE"} docker-compose.yml || fail "Frontend GHCR image verziózása hibás."
+grep -Fq 'image: ghcr.io/mykrem/turaterkep/backend:${TURATERKEP_VERSION:-v'"$VERSION_VALUE"} docker-compose.yml || fail "Backend GHCR image verziózása hibás."
+pass "Compose és .env image-verziók egyeznek"
 
 [[ -s CHANGELOG.md ]] || fail "CHANGELOG.md hiányzik vagy üres."
 grep -Fq "## $VERSION_VALUE" CHANGELOG.md || fail "A CHANGELOG nem tartalmazza a jelenlegi verzió fejlécét."
