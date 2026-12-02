@@ -43,7 +43,7 @@ The script does not cryptographically sign the checksum: SHA-256 detects corrupt
 
 ## Build offline hiking routes
 
-Country hiking routes are packaged separately as GeoJSON. The builder queries the Overpass country area for `route=hiking` relations and writes `{iso2}.routes.geojson` plus a SHA-256 sidecar into the same package directory as the PMTiles map.
+Country hiking routes are packaged separately as GeoJSON. The builder queries the Overpass country area for `route=hiking` relations and writes a spatial index plus individual GeoJSON chunks into a versioned directory beside the PMTiles map. Older `{iso2}.routes.geojson` packages remain supported as a legacy fallback.
 
 ```sh
 bash scripts/build-country-routes.sh hu HU
@@ -53,7 +53,7 @@ bash scripts/build-country-routes.sh sk SK
 
 The first argument is the lowercase ISO-2 filename code; the second is the uppercase ISO 3166-1 alpha-2 tag used by Overpass. Set `OVERPASS_URL` to use another compatible instance. Large countries may return large responses or hit public-instance limits; run the job on a workstation/server and respect the selected instance's usage policy.
 
-The API advertises route data only when its checksum sidecar is valid. The country GeoJSON remains a server-side source package; the browser requests only route geometry intersecting the current viewport. The API clips the returned geometry to the requested bounds, and the browser stores each successful view in the bounded IndexedDB viewport cache. This avoids transferring and parsing the entire country's route collection in the browser. Previously viewed areas can be reopened offline when the cached bounds cover the current map view.
+The API advertises indexed route data only when the index checksum sidecar is valid. The browser retrieves the index and only the spatial chunks intersecting the current viewport. The index and chunks are cached separately in IndexedDB; each chunk is SHA-256 verified before storage and rechecked when read. The chunk cache is bounded to 120 entries and 80 MiB using least-recently-used eviction (a single chunk above 12 MiB is not persisted). Previously downloaded chunks can be reused without network access, and removing the corresponding offline map removes its route index and chunk cache. The existing bounded viewport cache remains available for legacy single-file route packages.
 
 The generator deliberately sets `official=false` for every relation. An OSM hiking relation is not proof of official status; official routes remain controlled by the separately curated registry and are not automatically certified by this package generator.
 
@@ -61,7 +61,7 @@ The generator deliberately sets `official=false` for every relation. An OSM hiki
 The route exporter creates one GeoJSON feature per OSM relation and combines its valid member-way geometries into a `MultiLineString`. Relation properties are stored once per route rather than duplicated on every way segment.
 
 
-The country GeoJSON remains a single source package on the server. The API serves viewport-clipped route geometry on demand, so the browser does not need to download the entire country's route dataset to open an offline basemap. Viewed route areas are stored in the bounded IndexedDB viewport cache and can be reopened offline.
+For legacy deployments without a spatial index, the API can still serve viewport-clipped route geometry from the single country GeoJSON file. These responses are stored in the bounded IndexedDB viewport cache.
 
 
 ## Spatial indexing of route packages
