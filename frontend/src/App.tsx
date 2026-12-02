@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl, { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import { PMTiles, Protocol } from 'pmtiles';
+import { matchPositionToRoute, RouteMatch } from './navigation';
 import {
   deleteOfflinePackage,
   downloadCountryPackage,
@@ -178,6 +179,8 @@ export default function App() {
   const downloadControllers = useRef<Record<string, AbortController>>({});
   const routeRequestRef = useRef<AbortController | null>(null);
   const geolocationWatchRef = useRef<number | null>(null);
+  const navigationWatchRef = useRef<number | null>(null);
+  const offRouteCountRef = useRef(0);
   const trackPointsRef = useRef<TrackPoint[]>([]);
   const lastTrackPointRef = useRef<TrackPoint | null>(null);
   const livePositionRef = useRef<TrackPoint | null>(null);
@@ -202,6 +205,12 @@ export default function App() {
   const [savedTracks, setSavedTracks] = useState<SavedTrack[]>([]);
   const [trackPoints, setTrackPoints] = useState<TrackPoint[]>([]);
   const [trackPanelLoading, setTrackPanelLoading] = useState(false);
+  const [selectedRoute, setSelectedRoute] = useState<GeoJSON.Feature<GeoJSON.Geometry, RouteProperties> | null>(null);
+  const selectedRouteRef = useRef<GeoJSON.Feature<GeoJSON.Geometry, RouteProperties> | null>(null);
+  const [navigationActive, setNavigationActive] = useState(false);
+  const [navigationMatch, setNavigationMatch] = useState<RouteMatch | null>(null);
+  const [navigationOffRoute, setNavigationOffRoute] = useState(false);
+  selectedRouteRef.current = selectedRoute;
   offlineCountryRef.current = offlineCountry;
   mapReadyRef.current = mapReady;
 
@@ -468,6 +477,15 @@ export default function App() {
         paint: { 'line-color': '#e27b36', 'line-width': 4, 'line-opacity': 1 },
       });
     }
+    if (!map.getSource('selected-route')) {
+      map.addSource('selected-route', { type: 'geojson', data: selectedRouteRef.current ?? { type: 'FeatureCollection', features: [] } });
+    }
+    if (!map.getLayer('selected-route-line')) {
+      map.addLayer({
+        id: 'selected-route-line', type: 'line', source: 'selected-route',
+        paint: { 'line-color': '#2878d0', 'line-width': 6, 'line-opacity': 1 },
+      });
+    }
     map.setLayoutProperty('hiking-routes-line', 'visibility', routesVisible ? 'visible' : 'none');
     map.setLayoutProperty('official-routes-line', 'visibility', officialVisible ? 'visible' : 'none');
   }
@@ -488,6 +506,8 @@ export default function App() {
     map.on('style.load', () => {
       addRouteLayers(map);
       addTrackLayers(map);
+      map.on('click', 'hiking-routes-line', event => selectRouteAtClick(event));
+      map.on('click', 'official-routes-line', event => selectRouteAtClick(event));
       setMapReady(true);
     });
     map.on('error', event => {
@@ -502,6 +522,83 @@ export default function App() {
       mapRef.current = null;
     };
   }, []);
+
+  function selectRouteAtClick(event: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) {
+    const clicked = event.features?.[0];
+    if (!clicked) return;
+    const id = String(clicked.id ?? clicked.properties?.relation_id ?? '');
+    const route = routeDataRef.current.features.find(feature =>
+      String(feature.id ?? feature.properties?.relation_id ?? '') === id,
+    );
+    if (!route) return;
+    setSelectedRoute(route);
+    setNavigationMatch(null);
+    setNavigationOffRoute(false);
+    setPanel('navigation');
+    setStatus('Kiválasztott útvonal: ' + (route.properties?.name || 'Névtelen túraútvonal'));
+  }
+
+  useEffect(() => {
+    const source = mapRef.current?.getSource('selected-route') as maplibregl.GeoJSONSource | undefined;
+    source?.setData(selectedRoute ?? { type: 'FeatureCollection', features: [] });
+  }, [selectedRoute, mapReady]);
+
+  function stopNavigation() {
+    if (navigationWatchRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(navigationWatchRef.current);
+      navigationWatchRef.current = null;
+    }
+    setNavigationActive(false);
+    setNavigationOffRoute(false);
+    offRouteCountRef.current = 0;
+  }
+
+  function startNavigation() {
+    if (!selectedRoute?.geometry) {
+      setStatus('Előbb válassz ki egy túraútvonalat a térképen.');
+      return;
+    }
+    if (!navigator.geolocation) {
+      setStatus('A böngésző nem támogatja a GPS-helymeghatározást.');
+      return;
+    }
+    stopNavigation();
+    offRouteCountRef.current = 0;
+    setNavigationMatch(null);
+    setNavigationOffRoute(false);
+    setNavigationActive(true);
+    navigationWatchRef.current = navigator.geolocation.watchPosition(position => {
+      const point: TrackPoint = {
+        longitude: position.coords.longitude,
+        latitude: position.coords.latitude,
+        timestamp: position.timestamp || Date.now(),
+        altitude: position.coords.altitude,
+        accuracy: position.coords.accuracy,
+      };
+      livePositionRef.current = point;
+      refreshTrackMap();
+      if (point.accuracy > 50) return;
+      const match = matchPositionToRoute(selectedRoute.geometry!, [point.longitude, point.latitude]);
+      if (!match) return;
+      setNavigationMatch(match);
+      if (match.distanceFromRoute > 50) {
+        offRouteCountRef.current += 1;
+        if (offRouteCountRef.current >= 3) {
+          setNavigationOffRoute(true);
+          setStatus('Letértél a kiválasztott útvonalról • ' + Math.round(match.distanceFromRoute) + ' m eltérés');
+        }
+      } else {
+        offRouteCountRef.current = 0;
+        setNavigationOffRoute(false);
+        setStatus('Útvonalon vagy • ' + Math.round(match.remainingMeters) + ' m van hátra');
+      }
+    }, error => {
+      stopNavigation();
+      setStatus(error.code === error.PERMISSION_DENIED
+        ? 'A navigációhoz szükséges helymeghatározási engedély nem érhető el.'
+        : 'A navigáció GPS-kapcsolata megszakadt.');
+    }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
+  }
 
   useEffect(() => {
     const map = mapRef.current;
@@ -621,6 +718,7 @@ export default function App() {
   }
 
   function restoreOnlineMap() {
+    stopNavigation();
     const map = mapRef.current;
     if (!map) return;
     cancelRouteLoad();
@@ -864,6 +962,7 @@ export default function App() {
       <div className="header-actions">
         <button className="icon-button" onClick={() => setPanel(panel === 'layers' ? null : 'layers')} aria-label="Rétegek">☷</button>
         <button className="track-button" onClick={() => { setPanel(panel === 'track' ? null : 'track'); void reloadSavedTracks(); }}>● <span>Túra rögzítése</span></button>
+        <button className="track-button" onClick={() => setPanel(panel === 'navigation' ? null : 'navigation')}>➤ <span>Navigáció</span></button>
         <button className="offline-button" onClick={() => setPanel(panel === 'offline' ? null : 'offline')}>↓ <span>Offline térképek</span></button>
       </div>
     </header>
@@ -871,8 +970,24 @@ export default function App() {
       <div className="map-search"><span>⌕</span><input aria-label="Hely keresése" placeholder="Hely, hegy vagy útvonal keresése" /></div>
       <button className="locate" title="Saját pozíció" aria-label="Saját pozíció" onClick={() => navigator.geolocation?.getCurrentPosition(p => { livePositionRef.current = { longitude: p.coords.longitude, latitude: p.coords.latitude, timestamp: p.timestamp, altitude: p.coords.altitude, accuracy: p.coords.accuracy }; refreshTrackMap(); mapRef.current?.flyTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 14 }); }, () => setStatus('A helymeghatározás nem engedélyezett.'))}>◎</button>
       {offlineCountry && <button className="online-map-button" onClick={restoreOnlineMap}>Vissza az online térképhez</button>}
-      {panel && <aside className="side-panel"><div className="panel-heading"><strong>{panel === 'layers' ? 'Térképrétegek' : panel === 'track' ? 'Túra rögzítése' : 'Offline térképek'}</strong><button onClick={() => setPanel(null)}>×</button></div>
-        {panel === 'track' ? <div className="panel-content">
+      {panel && <aside className="side-panel"><div className="panel-heading"><strong>{panel === 'layers' ? 'Térképrétegek' : panel === 'track' ? 'Túra rögzítése' : panel === 'navigation' ? 'Útvonal-navigáció' : 'Offline térképek'}</strong><button onClick={() => setPanel(null)}>×</button></div>
+        {panel === 'navigation' ? <div className="panel-content">
+          <b>Kiválasztott túraútvonal</b>
+          {selectedRoute ? <>
+            <p>{selectedRoute.properties?.name || 'Névtelen túraútvonal'}{selectedRoute.properties?.ref ? ' · ' + selectedRoute.properties.ref : ''}</p>
+            {navigationMatch && <div className="track-stats">
+              <strong>{(navigationMatch.remainingMeters / 1000).toFixed(2)} km</strong><span>Hátralévő távolság</span>
+              <strong>{Math.round(navigationMatch.distanceFromRoute)} m</strong><span>Távolság az útvonaltól</span>
+              <span>{Math.round(navigationMatch.progressMeters / Math.max(1, navigationMatch.totalMeters) * 100)}% teljesítve</span>
+            </div>}
+            {navigationOffRoute && <p className="navigation-warning">Eltértél a kijelölt útvonaltól. Ellenőrizd a térképet!</p>}
+            {navigationActive
+              ? <button className="primary-button" onClick={stopNavigation}>Navigáció leállítása</button>
+              : <button className="primary-button" onClick={startNavigation}>Navigáció indítása</button>}
+            <button className="secondary-button" onClick={() => { stopNavigation(); setSelectedRoute(null); setNavigationMatch(null); }}>Útvonal kijelölésének törlése</button>
+          </> : <p>Kattints egy betöltött túraútvonalra a térképen a navigáció indításához.</p>}
+          <p className="note">A helyzetillesztés a kiválasztott OSM-vonalhoz viszonyít. 50 méternél nagyobb eltérés csak három egymást követő GPS-fix után jelez. A navigáció a már betöltött útvonaladatokkal internet nélkül is működhet. Fordulóutas utasításokat a rendszer nem generál, mert az OSM-relációk tagjainak sorrendje nem minden esetben alkalmas erre.</p>
+        </div> : panel === 'track' ? <div className="panel-content">
           <b>GPS-alapú túranapló</b>
           {currentTrack ? <>
             <p>{currentTrack.name}</p>
