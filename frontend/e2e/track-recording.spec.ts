@@ -33,7 +33,6 @@ test('records GPS points offline, recovers a paused track and exports GPX', asyn
   await page.route('https://tile.openstreetmap.org/**', route => route.abort());
 
   await page.goto('/');
-  await page.evaluate(() => navigator.serviceWorker.ready);
   await page.getByRole('button', { name: /Túra rögzítése/ }).click();
   await context.setOffline(true);
   await page.getByRole('button', { name: 'Túra rögzítésének indítása' }).click();
