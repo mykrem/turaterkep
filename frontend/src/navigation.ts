@@ -59,10 +59,19 @@ export function connectRouteSegments(
           if (option.gap <= maxGapMeters) candidates.push({ index, ...option });
         }
       }
-      candidates.sort((a, b) => a.gap - b.gap);
-      const best = candidates[0];
-      // At a junction, do not choose arbitrarily between similarly close ways.
-      if (!best || (candidates[1] && candidates[1].gap - best.gap < 2)) break;
+      // Evaluate the two chain ends independently. A valid route may have
+      // one member attached at the head and another at the tail in the same pass.
+      const bySide = (side: 'head' | 'tail') => candidates
+        .filter(candidate => candidate.side === side)
+        .sort((a, b) => a.gap - b.gap);
+      const head = bySide('head');
+      const tail = bySide('tail');
+      const unique = (items: typeof candidates) =>
+        items.length > 0 && (!items[1] || items[1].gap - items[0].gap >= 2) ? items[0] : null;
+      const options = [unique(head), unique(tail)].filter((item): item is NonNullable<typeof item> => item !== null);
+      options.sort((a, b) => a.gap - b.gap);
+      const best = options[0];
+      if (!best) break;
       const [segment] = remaining.splice(best.index, 1);
       const oriented = best.reverse ? [...segment].reverse() : segment;
       if (best.side === 'tail') {
