@@ -5,6 +5,7 @@ const packageSize = 4 * 1024 * 1024 + 128;
 const packageBytes = Buffer.alloc(packageSize);
 for (let index = 0; index < packageBytes.length; index += 1) packageBytes[index] = index % 251;
 const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
+const blankTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqWQAAAAASUVORK5CYII=', 'base64');
 
 test('offline route data persists and PMTiles ranges work without network', async ({ page, context }) => {
   await page.route('**/__fixtures__/hu.pmtiles', async route => {
@@ -90,7 +91,7 @@ test('offline route data persists and PMTiles ranges work without network', asyn
 
 
 test('main map loads hiking routes through the API and exposes layer controls', async ({ page }) => {
-  await page.route('https://tile.openstreetmap.org/**', route => route.abort());
+  await page.route('https://tile.openstreetmap.org/**', route => route.fulfill({ status: 200, contentType: 'image/png', body: blankTile }));
   await page.route('**/api/routes?*', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
