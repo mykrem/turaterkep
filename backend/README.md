@@ -41,3 +41,5 @@ Configure these values in the deployment `.env` file:
 - `OVERPASS_MAX_CONCURRENT_REQUESTS` — maximum simultaneous upstream Overpass requests per API process (default: `4`; minimum: `1`). Both viewport and full-relation requests share this limit.
 
 The cache and semaphore are in-memory and therefore scoped to one API worker/container process. If multiple API workers or replicas are configured, each has its own cache and concurrency budget; the effective upstream concurrency can therefore exceed the configured per-process value. A shared cache or distributed rate limiter is not currently provided.
+
+- `OVERPASS_MAX_RETRIES` — retries after transient upstream failures (default: `1`; allowed range: `0`–`2`). HTTP 429, 502, 503 and 504 responses and transport-level network errors are retried. Other HTTP errors and invalid JSON are not retried. Numeric and HTTP-date `Retry-After` values are honored, with a 10-second maximum wait; fallback backoff is bounded. The shared concurrency slot remains held for the complete retry sequence.
