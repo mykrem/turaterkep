@@ -11,5 +11,6 @@ First installable-alpha preparation milestone.
 - Country-based PMTiles download with resumable chunks and SHA-256 verification.
 - IndexedDB offline route cache and spatial route chunks.
 - GPS track recording, GPX export and basic route-following guidance.
-- Docker Compose deployment, environment template and data backup helper.
+- Docker Compose deployment, environment template, Raspberry Pi setup helper and data backup helper.
+- Offline country-package validator for PMTiles v3, SHA-256 manifests, immutable route indexes and spatial chunks.
 - Raspberry Pi ARM64 deployment and real-device validation are still required before a stable release.
