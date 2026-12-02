@@ -16,7 +16,6 @@
    ```sh
    docker compose ps
    curl --fail http://127.0.0.1:${TURATERKEP_PORT:-8080}/
-   curl --fail http://127.0.0.1:${TURATERKEP_PORT:-8080}/api/../health
    ```
 
 The API health endpoint is internal to the Compose network. To check it directly, run:
@@ -35,7 +34,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-The application images are built locally from the checked-out source; `pull` is optional and only applies if images are later published.
+Published multi-architecture images are pulled from GitHub Container Registry. To build from the checked-out source instead, run `docker compose up -d --build`.
 
 ## Backup and restore
 
@@ -45,7 +44,7 @@ The persistent data directory is `./data`. It contains offline packages and gene
 bash scripts/backup-data.sh
 ```
 
-The script creates a timestamped compressed archive under `./backups`. Keep backups outside the SD card or disk hosting the application. To restore, stop the stack, extract the archive so its contents recreate the `data/` directory, then start the stack again.
+The script creates a timestamped compressed archive under `./backups`. Keep backups outside the SD card or disk hosting the application. To restore, stop the stack, recreate the `data/` directory, extract the archive into it with `tar -C data -xzf /path/to/backup.tar.gz`, then start the stack again.
 
 ## Operational notes
 
@@ -55,3 +54,12 @@ The script creates a timestamped compressed archive under `./backups`. Keep back
 - Generated country packages are intentionally not committed to Git.
 - This repository does not yet include user accounts or an authenticated administration interface.
 - Raspberry Pi performance and real-device GPS/offline behavior must be validated on the target hardware before production use.
+
+## Published container images
+
+A successful tagged release publishes multi-architecture frontend and API images to GitHub Container Registry:
+
+- `ghcr.io/mykrem/turaterkep/frontend:<tag>`
+- `ghcr.io/mykrem/turaterkep/backend:<tag>`
+
+Set `TURATERKEP_VERSION` in `.env` to the release tag (for example `v0.1.0-alpha.1`) before using `docker compose pull` and `docker compose up -d`. The Compose file retains build definitions so local builds remain possible with `docker compose up -d --build`.
