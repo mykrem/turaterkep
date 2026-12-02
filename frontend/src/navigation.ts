@@ -132,7 +132,9 @@ export const INITIAL_ARRIVAL_STATE: ArrivalState = {
 };
 
 /**
- * Arrival requires three accurate fixes close to the route end.
+ * Segment-end proximity requires three accurate fixes close to the last
+ * coordinate in the currently loaded geometry; this is not necessarily the
+ * end of the complete OSM relation.
  * The proximity test is kept separate from route matching for deterministic
  * testing and to avoid declaring arrival from a single noisy GPS fix.
  */
