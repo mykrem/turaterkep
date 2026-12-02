@@ -35,7 +35,7 @@ function pmtilesFixture() {
   return bytes;
 }
 
-test('offline country map recovers from a stale route index and loads the new chunk', async ({ page }) => {
+test('offline country map recovers from a stale route index and loads the new chunk', async ({ page, context }) => {
   const archive = pmtilesFixture();
   const archiveSha = sha(archive);
   const oldChunk = Buffer.from(JSON.stringify({ type: 'FeatureCollection', features: [] }));
@@ -67,6 +67,7 @@ test('offline country map recovers from a stale route index and loads the new ch
   let catalogRequests = 0;
   let oldChunkRequests = 0;
   let newChunkRequests = 0;
+  let simulatedNetworkFailures = 0;
 
   await page.route('**/offline-packages/hu.pmtiles', async route => {
     const range = route.request().headers().range;
@@ -126,6 +127,11 @@ test('offline country map recovers from a stale route index and loads the new ch
       return;
     }
     newChunkRequests += 1;
+    if (simulatedNetworkFailures === 0) {
+      simulatedNetworkFailures += 1;
+      await route.abort('internetdisconnected');
+      return;
+    }
     await route.fulfill({
       status: 200,
       body: newChunk,
@@ -177,8 +183,15 @@ test('offline country map recovers from a stale route index and loads the new ch
 
   await page.getByRole('button', { name: 'Rétegek' }).click();
   await page.getByRole('button', { name: 'Útvonalak betöltése ezen a területen' }).click();
+  await expect(page.locator('.statusbar')).toContainText('Részleges offline útvonalnézet: 0 útvonal • 1 chunk hiányzik', { timeout: 20_000 });
+  expect(simulatedNetworkFailures).toBe(1);
+
+  // A transient disconnect must not poison the cached index; retrying after reconnect
+  // should request the still-missing chunk and complete the viewport.
+  await context.setOffline(false);
+  await page.getByRole('button', { name: 'Útvonalak betöltése ezen a területen' }).click();
   await expect(page.locator('.statusbar')).toContainText('Térképrész útvonalai: 1 útvonal', { timeout: 20_000 });
   await expect.poll(() => catalogRequests).toBeGreaterThanOrEqual(2);
   expect(oldChunkRequests).toBeGreaterThan(0);
-  expect(newChunkRequests).toBeGreaterThan(0);
+  expect(newChunkRequests).toBeGreaterThan(1);
 });
