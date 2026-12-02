@@ -78,3 +78,45 @@ export function matchPositionToRoute(
   }
   return best;
 }
+
+export type OffRouteState = {
+  isOffRoute: boolean;
+  awayFixes: number;
+  onRouteFixes: number;
+};
+
+export const INITIAL_OFF_ROUTE_STATE: OffRouteState = {
+  isOffRoute: false,
+  awayFixes: 0,
+  onRouteFixes: 0,
+};
+
+/**
+ * Uses separate enter/exit thresholds to avoid alert flicker near the
+ * boundary. Three fixes beyond 50 m enter off-route; two fixes within
+ * 35 m clear the warning.
+ */
+export function updateOffRouteState(
+  state: OffRouteState,
+  distanceFromRoute: number,
+): OffRouteState {
+  if (!Number.isFinite(distanceFromRoute) || distanceFromRoute < 0) return state;
+
+  if (state.isOffRoute) {
+    if (distanceFromRoute <= 35) {
+      const onRouteFixes = state.onRouteFixes + 1;
+      return onRouteFixes >= 2
+        ? INITIAL_OFF_ROUTE_STATE
+        : { isOffRoute: true, awayFixes: 0, onRouteFixes };
+    }
+    return { isOffRoute: true, awayFixes: 0, onRouteFixes: 0 };
+  }
+
+  if (distanceFromRoute > 50) {
+    const awayFixes = state.awayFixes + 1;
+    return awayFixes >= 3
+      ? { isOffRoute: true, awayFixes: 0, onRouteFixes: 0 }
+      : { isOffRoute: false, awayFixes, onRouteFixes: 0 };
+  }
+  return INITIAL_OFF_ROUTE_STATE;
+}
