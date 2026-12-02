@@ -1,4 +1,5 @@
 from app.main import route_geojson
+import httpx
 
 
 def test_route_geojson_keeps_hiking_metadata_and_marks_verified_routes(monkeypatch):
@@ -114,6 +115,9 @@ def test_full_route_endpoint_returns_complete_relation_geometry(monkeypatch):
     }
 
     class FakeResponse:
+        status_code = 200
+        headers = {}
+
         def raise_for_status(self):
             return None
 
@@ -229,3 +233,69 @@ def test_overpass_concurrency_limit_is_positive_and_configured():
 
     assert main.OVERPASS_MAX_CONCURRENT_REQUESTS >= 1
     assert main._overpass_semaphore._value == main.OVERPASS_MAX_CONCURRENT_REQUESTS
+
+ 
+ 
+def test_overpass_retries_transient_status_and_honors_retry_after(monkeypatch):
+    import asyncio
+    from app import main
+
+    calls = []
+    delays = []
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self.headers = {"Retry-After": "0"} if status_code == 503 else {}
+            self.payload = payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise httpx.HTTPStatusError(
+                    "upstream error",
+                    request=httpx.Request("POST", "https://overpass.example/api"),
+                    response=httpx.Response(self.status_code),
+                )
+
+        def json(self):
+            return self.payload
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, data):
+            calls.append(data["data"])
+            if len(calls) == 1:
+                return FakeResponse(503, {})
+            return FakeResponse(200, {"elements": []})
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(main.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(main, "OVERPASS_MAX_RETRIES", 1)
+
+    result = asyncio.run(main._fetch_overpass("[out:json];", "TuraTerkep/test"))
+
+    assert result == {"elements": []}
+    assert len(calls) == 2
+    assert delays == [0.0]
+
+
+def test_overpass_retry_after_http_date_is_bounded():
+    from datetime import datetime, timedelta, timezone
+    from email.utils import format_datetime
+    from app.main import _retry_delay
+
+    future = datetime.now(timezone.utc) + timedelta(seconds=60)
+
+    assert _retry_delay(format_datetime(future), 0) <= 10.0
+    assert _retry_delay("not-a-date", 1) == 1.0

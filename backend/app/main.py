@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import os
@@ -23,6 +25,8 @@ OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interprete
 CACHE_TTL = int(os.getenv("ROUTE_CACHE_TTL", "900"))
 CACHE_MAX_ENTRIES = max(1, int(os.getenv("ROUTE_CACHE_MAX_ENTRIES", "256")))
 OVERPASS_MAX_CONCURRENT_REQUESTS = max(1, int(os.getenv("OVERPASS_MAX_CONCURRENT_REQUESTS", "4")))
+OVERPASS_MAX_RETRIES = min(2, max(0, int(os.getenv("OVERPASS_MAX_RETRIES", "1"))))
+OVERPASS_RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 _overpass_semaphore = asyncio.Semaphore(OVERPASS_MAX_CONCURRENT_REQUESTS)
 MAX_BBOX_AREA = float(os.getenv("MAX_BBOX_AREA", "25"))
 _cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
@@ -56,6 +60,45 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+
+def _retry_delay(retry_after: str | None, attempt: int) -> float:
+    """Return a bounded delay, honoring numeric or HTTP-date Retry-After values."""
+    if retry_after:
+        try:
+            return min(10.0, max(0.0, float(retry_after)))
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                return min(10.0, max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds()))
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return min(5.0, 0.5 * (2 ** attempt))
+
+
+async def _fetch_overpass(query: str, user_agent: str) -> dict[str, Any]:
+    """Fetch Overpass JSON with bounded transient-error retries under one shared slot."""
+    async with _overpass_semaphore:
+        for attempt in range(OVERPASS_MAX_RETRIES + 1):
+            try:
+                async with httpx.AsyncClient(
+                    timeout=45.0,
+                    headers={"User-Agent": user_agent},
+                ) as client:
+                    response = await client.post(OVERPASS_URL, data={"data": query})
+                if response.status_code in OVERPASS_RETRYABLE_STATUS_CODES and attempt < OVERPASS_MAX_RETRIES:
+                    await asyncio.sleep(_retry_delay(response.headers.get("Retry-After"), attempt))
+                    continue
+                response.raise_for_status()
+                return response.json()
+            except httpx.TransportError:
+                if attempt >= OVERPASS_MAX_RETRIES:
+                    raise
+                await asyncio.sleep(_retry_delay(None, attempt))
+    raise RuntimeError("Overpass retry loop ended unexpectedly")
 
 
 def official_registry() -> dict[str, dict[str, Any]]:
@@ -131,11 +174,7 @@ async def routes(
         return cached
     query = f'[out:json][timeout:35];relation["route"="hiking"]({south},{west},{north},{east});out geom;'
     try:
-        async with _overpass_semaphore:
-            async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.2 (self-hosted hiking map)"}) as client:
-                response = await client.post(OVERPASS_URL, data={"data": query})
-                response.raise_for_status()
-                payload = response.json()
+        payload = await _fetch_overpass(query, "TuraTerkep/0.2 (self-hosted hiking map)")
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, f"OSM route data provider unavailable: {exc}") from exc
     result = route_geojson(payload)
@@ -150,11 +189,7 @@ async def full_route(relation_id: int) -> dict[str, Any]:
         raise HTTPException(400, "Relation ID must be a positive integer")
     query = f'[out:json][timeout:35];relation({relation_id});out geom;'
     try:
-        async with _overpass_semaphore:
-            async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.5 (self-hosted hiking map)"}) as client:
-                response = await client.post(OVERPASS_URL, data={"data": query})
-                response.raise_for_status()
-                payload = response.json()
+        payload = await _fetch_overpass(query, "TuraTerkep/0.5 (self-hosted hiking map)")
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, f"OSM route data provider unavailable: {exc}") from exc
     result = route_geojson(payload)
