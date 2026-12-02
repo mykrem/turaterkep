@@ -53,7 +53,7 @@ bash scripts/build-country-routes.sh sk SK
 
 The first argument is the lowercase ISO-2 filename code; the second is the uppercase ISO 3166-1 alpha-2 tag used by Overpass. Set `OVERPASS_URL` to use another compatible instance. Large countries may return large responses or hit public-instance limits; run the job on a workstation/server and respect the selected instance's usage policy.
 
-The API advertises route data only when its checksum sidecar is valid. The browser verifies the downloaded original bytes before storing the GeoJSON in IndexedDB. Opening a downloaded offline map loads its country route package when available. This is separate from the smaller viewport cache used for arbitrary online map views.
+The API advertises route data only when its checksum sidecar is valid. The country GeoJSON remains a server-side source package; the browser requests only route geometry intersecting the current viewport. The API clips the returned geometry to the requested bounds, and the browser stores each successful view in the bounded IndexedDB viewport cache. This avoids transferring and parsing the entire country's route collection in the browser. Previously viewed areas can be reopened offline when the cached bounds cover the current map view.
 
 The generator deliberately sets `official=false` for every relation. An OSM hiking relation is not proof of official status; official routes remain controlled by the separately curated registry and are not automatically certified by this package generator.
 
