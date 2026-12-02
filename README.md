@@ -138,3 +138,5 @@ sudo systemctl enable --now turaterkep-route-cleanup.timer
 ```
 
 The timer runs weekly on Sunday around 04:30 with a randomized delay. Check its next run and logs with `systemctl list-timers` and `journalctl -u turaterkep-route-cleanup.service`. Scheduling is opt-in; no timer is enabled automatically by deployment.
+
+The 8 GiB budget applies to immutable route-version directories only; it does not include the country's PMTiles basemap archive or legacy single-file GeoJSON. The cleanup process serializes with the route builder using the same lock file.
