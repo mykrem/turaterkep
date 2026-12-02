@@ -343,6 +343,7 @@ def test_country_catalogue_marks_checksum_verified_indexed_routes(tmp_path, monk
     package = response.json()["packages"][0]
     assert package["routes_indexed"] is True
     assert package["routes_sha256"] == hashlib.sha256(index_data).hexdigest()
+    assert package["routes_version"] == hashlib.sha256(index_data).hexdigest()
     assert package["routes_size_bytes"] == len(index_data)
 
 
