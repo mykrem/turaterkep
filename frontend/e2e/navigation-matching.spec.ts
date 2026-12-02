@@ -122,7 +122,7 @@ test('reverses a LineString for opposite-direction navigation', async () => {
   expect(reversed.coordinates).toEqual([[19.02, 47], [19.01, 47], [19, 47]]);
   const forwardMatch = matchPositionToRoute(line, [19.005, 47])!;
   const reverseMatch = matchPositionToRoute(reversed, [19.005, 47])!;
-  expect(forwardMatch.remainingMeters).toBeLessThan(reverseMatch.remainingMeters);
+  expect(reverseMatch.remainingMeters).toBeLessThan(forwardMatch.remainingMeters);
 });
 
 test('reverses MultiLineString member order and each member direction', async () => {
