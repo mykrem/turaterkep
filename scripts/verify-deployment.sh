@@ -19,7 +19,12 @@ echo "[3/4] Checking shell scripts"
 bash -n scripts/backup-data.sh
 bash -n scripts/verify-deployment.sh
 
-echo "[4/4] Checking Compose service definitions"
+echo "[4/5] Checking backend runtime configuration wiring"
+for setting in ROUTE_CACHE_TTL ROUTE_CACHE_MAX_ENTRIES OVERPASS_MAX_CONCURRENT_REQUESTS OVERPASS_MAX_RETRIES MAX_BBOX_AREA OVERPASS_URL CORS_ORIGINS; do
+  grep -Fq "      ${setting}:" docker-compose.yml || { echo "Compose does not pass backend setting: ${setting}" >&2; exit 1; }
+done
+
+echo "[5/5] Checking Compose service definitions"
 docker compose config --services
 
 echo "Deployment configuration checks passed."
