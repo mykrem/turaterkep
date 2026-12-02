@@ -27,13 +27,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify release version
+      - name: Verify release version and deployment configuration
         env:
           RELEASE_REF: ${{ github.event.inputs.tag || github.ref_name }}
-        run: |
-          VERSION="$(cat VERSION)"
-          EXPECTED="v${VERSION}"
-          test "$RELEASE_REF" = "$EXPECTED"
+        run: bash scripts/pre-release-check.sh
       - name: Build frontend
         working-directory: frontend
         run: |
