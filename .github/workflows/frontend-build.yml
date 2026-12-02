@@ -44,6 +44,11 @@ jobs:
         run: |
           bash -n scripts/backup-data.sh
           bash -n scripts/verify-deployment.sh
+          bash -n scripts/install-raspberry-pi.sh
+          bash -n scripts/health-check.sh
+          bash -n scripts/build-country-package.sh
+          bash -n scripts/build-country-routes.sh
+          bash -n scripts/build-hungary-packages.sh
           docker compose config --quiet
       - name: Exercise backup archive and checksum
         run: |
