@@ -453,7 +453,7 @@ export default function App() {
               if (!isCurrent()) return null;
               try {
                 const chunkResponse = await fetch(
-                  `/api/offline/countries/${country}/route-chunks/${encodeURIComponent(chunk.id)}`,
+                  `/api/offline/countries/${country}/route-chunks/${encodeURIComponent(chunk.id)}?index_sha256=${encodeURIComponent(packageInfo?.routes_sha256 ?? '')}`,
                   { signal: controller.signal, cache: 'no-store' },
                 );
                 if (!chunkResponse.ok) throw new Error('HTTP ' + chunkResponse.status);
