@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -136,7 +137,9 @@ async def offline_countries() -> dict[str, Any]:
         except OSError:
             pass
         route_file = PACKAGE_DIR / f"{code}.routes.geojson"
-        route_checksum_file = route_file.with_suffix(route_file.suffix + ".sha256")
+        route_index_file = PACKAGE_DIR / f"{code}.routes.index.json"
+        route_source_file = route_index_file if route_index_file.is_file() else route_file
+        route_checksum_file = route_source_file.with_suffix(route_source_file.suffix + ".sha256")
         route_checksum = None
         try:
             import re
@@ -152,10 +155,10 @@ async def offline_countries() -> dict[str, Any]:
             "size_bytes": stat.st_size,
             "sha256": checksum,
             "download_url": f"/api/offline/countries/{code}/download",
-            "routes_size_bytes": route_file.stat().st_size if route_file.is_file() else None,
+            "routes_size_bytes": route_source_file.stat().st_size if route_source_file.is_file() else None,
             "routes_sha256": route_checksum,
             "routes_download_url": f"/api/offline/countries/{code}/routes" if route_checksum else None,
-            "routes_indexed": (PACKAGE_DIR / f"{code}.routes.index.json").is_file(),
+            "routes_indexed": route_index_file.is_file() and route_checksum is not None,
         })
     return {"packages": manifest, "count": len(manifest)}
  
@@ -246,7 +249,13 @@ def _load_indexed_route_chunks(code: str, south: float, west: float, north: floa
             chunk_dir = (PACKAGE_DIR / f"{code}.routes.d").resolve()
             if chunk_dir not in chunk_file.parents or not chunk_file.is_file():
                 continue
-            payload = json.loads(chunk_file.read_text(encoding="utf-8"))
+            raw_chunk = chunk_file.read_bytes()
+            expected_hash = chunk.get("sha256")
+            if not isinstance(expected_hash, str) or hashlib.sha256(raw_chunk).hexdigest() != expected_hash.lower():
+                raise ValueError(f"Route chunk checksum mismatch: {filename}")
+            if chunk.get("size_bytes") is not None and len(raw_chunk) != chunk["size_bytes"]:
+                raise ValueError(f"Route chunk size mismatch: {filename}")
+            payload = json.loads(raw_chunk)
             if payload.get("type") != "FeatureCollection" or not isinstance(payload.get("features"), list):
                 raise ValueError("Invalid route chunk")
             for feature in payload["features"]:
