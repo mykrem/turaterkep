@@ -88,6 +88,12 @@ def cleanup(
             for _, path, modified, _ in versions:
                 if max(0.0, (now - modified) / 3600) < min_age_hours:
                     protected.add(path.name)
+            newest = {item[1].name for item in versions[:keep]}
+            for _, path, modified, size in versions:
+                if path.name in protected:
+                    age_hours = max(0.0, (now - modified) / 3600)
+                    reason = "aktív" if path.name == active else "megtartási keret" if path.name in newest else "türelmi idő"
+                    print(f"KEEP {path.name} ({size} byte, {age_hours:.1f} óra; {reason})")
 
             remaining_count = len(versions)
             remaining_bytes = sum(item[3] for item in versions)
