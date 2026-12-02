@@ -159,9 +159,10 @@ async def offline_countries() -> dict[str, Any]:
     return {"packages": manifest, "count": len(manifest)}
  
 
-def clip_route_line(coordinates: list[list[float]], west: float, south: float, east: float, north: float) -> list[list[float]]:
-    """Clip a polyline to a viewport using the Liang-Barsky segment algorithm."""
-    clipped: list[list[float]] = []
+def clip_route_line(coordinates: list[list[float]], west: float, south: float, east: float, north: float) -> list[list[list[float]]]:
+    """Clip a polyline to a viewport, preserving every visible continuous part."""
+    parts: list[list[list[float]]] = []
+    current: list[list[float]] = []
     for first, second in zip(coordinates, coordinates[1:]):
         x0, y0 = first
         x1, y1 = second
@@ -181,18 +182,23 @@ def clip_route_line(coordinates: list[list[float]], west: float, south: float, e
             if lower > upper:
                 break
         if lower > upper:
-            if len(clipped) >= 2:
-                break
+            if len(current) >= 2:
+                parts.append(current)
+            current = []
             continue
         start = [x0 + lower * dx, y0 + lower * dy]
         end = [x0 + upper * dx, y0 + upper * dy]
-        if not clipped or clipped[-1] != start:
-            if len(clipped) >= 2:
-                # A disconnected clipped segment starts a new line in the caller.
-                break
-            clipped.append(start)
-        clipped.append(end)
-    return clipped
+        if current and current[-1] != start:
+            if len(current) >= 2:
+                parts.append(current)
+            current = []
+        if not current:
+            current.append(start)
+        if current[-1] != end:
+            current.append(end)
+    if len(current) >= 2:
+        parts.append(current)
+    return parts
 
 
 def clip_route_collection(data: dict[str, Any], west: float, south: float, east: float, north: float) -> dict[str, Any]:
@@ -202,9 +208,7 @@ def clip_route_collection(data: dict[str, Any], west: float, south: float, east:
         lines = geometry.get("coordinates", []) if geometry.get("type") == "MultiLineString" else [geometry.get("coordinates", [])]
         clipped_lines = []
         for line in lines:
-            segment = clip_route_line(line, west, south, east, north)
-            if len(segment) >= 2:
-                clipped_lines.append(segment)
+            clipped_lines.extend(clip_route_line(line, west, south, east, north))
         if clipped_lines:
             item = dict(feature)
             item["geometry"] = {"type": "MultiLineString", "coordinates": clipped_lines}
