@@ -304,3 +304,36 @@ def test_country_route_index_endpoint_rejects_invalid_checksum(tmp_path, monkeyp
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Offline hiking route index is invalid"
+
+
+def test_country_catalogue_marks_checksum_verified_indexed_routes(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    package_dir = tmp_path / "packages"
+    package_dir.mkdir()
+    map_data = b"pmtiles"
+    (package_dir / "hu.pmtiles").write_bytes(map_data)
+    (package_dir / "hu.pmtiles.sha256").write_text(
+        f"{hashlib.sha256(map_data).hexdigest()}  hu.pmtiles\\n",
+        encoding="utf-8",
+    )
+    index_data = json.dumps({
+        "format": "tura-route-grid-v1",
+        "directory": "hu.routes.build.d",
+        "chunks": [],
+    }, separators=(",", ":")).encode()
+    (package_dir / "hu.routes.index.json").write_bytes(index_data)
+    (package_dir / "hu.routes.index.json.sha256").write_text(
+        f"{hashlib.sha256(index_data).hexdigest()}  hu.routes.index.json\\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "PACKAGE_DIR", package_dir)
+
+    response = TestClient(app).get("/api/offline/countries")
+
+    assert response.status_code == 200
+    package = response.json()["packages"][0]
+    assert package["routes_indexed"] is True
+    assert package["routes_sha256"] == hashlib.sha256(index_data).hexdigest()
+    assert package["routes_size_bytes"] == len(index_data)
