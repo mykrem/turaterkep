@@ -38,6 +38,14 @@ for required in Dockerfile backend/Dockerfile docker-compose.yml .env.example de
 done
 pass "Docker és konfigurációs fájlok"
 
+grep -Fq 'read_only: true' docker-compose.yml || fail "Az API konténer fájlrendszere nem read-only."
+grep -Fq 'no-new-privileges:true' docker-compose.yml || fail "Hiányzik a no-new-privileges konténerbeállítás."
+grep -A1 'cap_drop:' docker-compose.yml | grep -Fq 'ALL' || fail "Az API konténer nem dobja el az összes Linux capability-t."
+grep -Fq 'docker logout ghcr.io' .github/workflows/release.yml || fail "A release nem ellenőrzi a névtelen GHCR hozzáférést."
+grep -Fq 'docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/frontend:${IMAGE_TAG}"' .github/workflows/release.yml || fail "Hiányzik a frontend névtelen image pull ellenőrzése."
+grep -Fq 'docker pull "ghcr.io/${GITHUB_REPOSITORY,,}/backend:${IMAGE_TAG}"' .github/workflows/release.yml || fail "Hiányzik a backend névtelen image pull ellenőrzése."
+pass "Konténerbiztonság és nyilvános image-ellenőrzés"
+
 command -v docker >/dev/null 2>&1 || fail "Docker nem található."
 docker compose config --quiet || fail "A Docker Compose konfiguráció érvénytelen."
 pass "Docker Compose konfiguráció"
