@@ -89,3 +89,8 @@ When the network is unavailable, the browser uses its previously verified local 
 Indexed viewport responses are cached as reusable viewport snapshots only when every required spatial chunk was loaded. Partial offline views are displayed with a missing-chunk count but are not stored as complete snapshots.
 
 The service worker and application use the same IndexedDB schema version for offline map archives, route-view snapshots, route indexes, and route chunks. Existing downloaded PMTiles packages are preserved during the schema upgrade.
+
+
+## Safe route package updates
+
+The SHA-256 digest of the active route index is also its immutable package version. The country catalogue exposes it as `routes_version`; the index endpoint returns it in both `X-Content-SHA256` and `ETag`. Every chunk request is pinned to the exact index digest used by the browser. The route builder stores an identical `index.json` snapshot inside each immutable versioned chunk directory before publishing the new active index. If a package is updated while a viewport is loading, the API can still serve chunks from the previously requested version instead of mixing files from two releases. The browser verifies the new index before replacing its cached index; old chunks remain separately keyed by their own checksums and are gradually evicted by the existing LRU limit.
