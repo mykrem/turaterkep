@@ -96,7 +96,7 @@ async def routes(
     cached = _cache.get(key)
     if cached and now - cached[0] < CACHE_TTL:
         return cached[1]
-    query = f'[out:json][timeout:35];relation["route"="hiking"]({south},{west},{north},{east});out body;>;out geom;'
+    query = f'[out:json][timeout:35];relation["route"="hiking"]({south},{west},{north},{east});out geom;'
     try:
         async with httpx.AsyncClient(timeout=45.0, headers={"User-Agent": "TuraTerkep/0.2 (self-hosted hiking map)"}) as client:
             response = await client.post(OVERPASS_URL, data={"data": query})
