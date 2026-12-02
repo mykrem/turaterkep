@@ -297,6 +297,11 @@ def _read_country_route_index(code: str) -> tuple[dict[str, Any], bytes]:
                 or Path(item["file"]).name != item["file"]
                 or not isinstance(item.get("sha256"), str)
                 or not re.fullmatch(r"[a-fA-F0-9]{64}", item["sha256"])
+                or not isinstance(item.get("size_bytes"), int)
+                or item["size_bytes"] < 0
+                or not all(isinstance(item.get(key), (int, float)) for key in ("west", "south", "east", "north"))
+                or item["west"] >= item["east"]
+                or item["south"] >= item["north"]
             ):
                 raise ValueError("Invalid route chunk entry")
         directory = index.get("directory", f"{code}.routes.d")
