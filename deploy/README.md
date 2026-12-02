@@ -86,3 +86,14 @@ bash scripts/build-hungary-packages.sh
 ```
 
 Use `--routes-only` to skip Planetiler. Transfer the resulting `data/packages/hu*` files to the Pi. The Raspberry Pi installer does not download or generate country data automatically.
+
+
+## Transfer generated Hungary data to the Pi
+
+Build and validate the packages on a workstation. Update the Pi's checkout to the same repository revision, then use SSH/rsync to transfer the active package:
+
+```sh
+bash scripts/deploy-hungary-packages.sh pi@raspberrypi /opt/turaterkep
+```
+
+The transfer script validates both the local package and the staged remote copy before publishing. It retains older immutable route versions and uses the route-package lock to avoid conflicting with route generation or cleanup. It does not restart Docker containers; after transfer, run `bash scripts/health-check.sh` on the Pi.
