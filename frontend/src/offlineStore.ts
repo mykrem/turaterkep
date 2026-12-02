@@ -21,11 +21,11 @@ export type RouteCacheBounds = {
 type RouteCacheEntry = {
   id: string;
   bounds: RouteCacheBounds;
-  data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>;
+  data: GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>;
   savedAt: number;
   byteLength: number;
 };
-type CountryRouteEntry = { code: string; sha256: string; data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>; savedAt: number; byteLength: number };
+type CountryRouteEntry = { code: string; sha256: string; data: GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>; savedAt: number; byteLength: number };
 
 const DB_NAME = 'turaterkep-offline';
 const DB_VERSION = 3;
@@ -88,10 +88,10 @@ export async function saveCountryRoutes(
   code: string,
   expectedSha256: string,
   raw: ArrayBuffer,
-): Promise<GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>> {
+): Promise<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>> {
   const digest = toHex(sha256(new Uint8Array(raw)));
   if (digest !== expectedSha256.toLowerCase()) throw new Error('Az offline útvonalcsomag SHA-256 ellenőrzése sikertelen.');
-  const data = JSON.parse(new TextDecoder().decode(raw)) as GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>;
+  const data = JSON.parse(new TextDecoder().decode(raw)) as GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>;
   if (data.type !== 'FeatureCollection' || !Array.isArray(data.features)) throw new Error('Az offline útvonalcsomag GeoJSON formátuma érvénytelen.');
   const byteLength = raw.byteLength;
   await transaction('country-routes', 'readwrite', tx => tx.objectStore('country-routes').put({
@@ -103,7 +103,7 @@ export async function saveCountryRoutes(
 export async function getCountryRoutes(
   code: string,
   expectedSha256?: string,
-): Promise<GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties> | null> {
+): Promise<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties> | null> {
   const entry = await transaction<CountryRouteEntry | undefined>(
     'country-routes', 'readonly', tx => tx.objectStore('country-routes').get(code),
   );
@@ -122,7 +122,7 @@ function routeCacheId(bounds: RouteCacheBounds): string {
 
 export async function saveRouteCache(
   bounds: RouteCacheBounds,
-  data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>,
+  data: GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>,
 ): Promise<void> {
   const byteLength = new Blob([JSON.stringify(data)]).size;
   if (byteLength > MAX_SINGLE_ROUTE_CACHE_BYTES) return;
@@ -151,7 +151,7 @@ export async function saveRouteCache(
 
 export async function getCachedRoutes(
   bounds: RouteCacheBounds,
-): Promise<GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties> | null> {
+): Promise<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties> | null> {
   const entries = await transaction<RouteCacheEntry[]>('route-cache', 'readonly', tx => tx.objectStore('route-cache').getAll());
   const covering = entries
     .filter(entry =>
