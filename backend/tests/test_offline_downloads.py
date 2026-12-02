@@ -197,6 +197,7 @@ def test_country_route_endpoint_uses_only_intersecting_spatial_chunks(tmp_path, 
         (chunk_dir / filename).write_bytes(raw)
         west, south, east, north = bounds
         chunk_records.append({
+            "id": filename[1:-8].replace("_", ":"),
             "file": filename, "west": west, "south": south, "east": east, "north": north,
             "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
         })
