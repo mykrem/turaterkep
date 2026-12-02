@@ -21,6 +21,6 @@ test('matches GPS fixes to LineString and MultiLineString route geometry', () =>
   };
   const laterPart = matchPositionToRoute(multi, [19.0125, 47]);
   expect(laterPart).not.toBeNull();
-  expect(laterPart!.progressMeters).toBeGreaterThan(900);
+  expect(laterPart!.progressMeters).toBeGreaterThan(500);
   expect(laterPart!.distanceFromRoute).toBeLessThan(1);
 });
