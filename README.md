@@ -19,7 +19,7 @@ An OSM `route=hiking` relation is evidence that a route is mapped, not proof tha
 
 ## Repository status
 
-This repository now includes a first FastAPI backend. The map client requests hiking relation GeoJSON through the backend, which applies bounding-box limits and short-lived in-memory caching. The official-route registry is intentionally empty until verified records and authoritative sources are supplied. The backend lists and streams PMTiles files placed in its persistent package directory. Country package generation and browser-side offline rendering are not implemented yet.
+This repository now includes a first FastAPI backend. The map client requests hiking relation GeoJSON through the backend, which applies bounding-box limits and short-lived in-memory caching. The official-route registry is intentionally empty until verified records and authoritative sources are supplied. The backend lists PMTiles files placed in its persistent package directory and supports HTTP byte-range downloads. The frontend now downloads packages in resumable 4 MB chunks into IndexedDB. Its service worker serves completed local archives with HTTP Range responses, and MapLibre reads them through the PMTiles protocol. The offline renderer expects an OpenMapTiles-compatible vector tile schema. Country package generation is not implemented yet, so the repository does not include downloadable country data.
 
 ## Development
 
@@ -45,9 +45,17 @@ The app is served on port 8080 by default. Set `TURATERKEP_PORT` to change the h
 2. Improve OSM relation processing, line merging, pagination/limits and persistent caching.
 3. Populate the curated official-route registry with verified source provenance.
 4. Build reproducible country extracts and PMTiles packages, including checksums and style assets.
-5. Implement a browser offline package manager and local PMTiles rendering.
-6. Add secure authenticated administration and a one-action GitHub deployment/update workflow.
+5. Build and publish country PMTiles packages with the expected OpenMapTiles schema; validate package metadata and coverage.
+6. Add offline package checksums, storage quota handling and more robust interrupted-download recovery.
+7. Add secure authenticated administration and a one-action GitHub deployment/update workflow.
 
 ## Licence
 
 The application code is intended to be released under the MIT licence. Map data and third-party assets retain their own licences and attribution requirements.
+
+
+## Offline package format
+
+Country archives are expected at `/data/packages/{iso2}.pmtiles` and must contain OpenMapTiles-compatible vector tiles with the common `water`, `landcover`, `landuse`, `park`, `waterway`, `transportation`, `building`, and `boundary` source layers. The current map style deliberately avoids remote glyph and sprite dependencies. The browser stores downloaded archives in IndexedDB in 4 MiB chunks; the service worker exposes completed archives through local HTTP Range responses at `/offline-packages/{iso2}.pmtiles`.
+
+The download endpoint supports single byte ranges, allowing downloads to resume without retransmitting completed chunks. Browser storage limits still apply and vary by device/browser. Package creation, checksum/signature verification, and publishing are separate deployment tasks and are not yet automated.
