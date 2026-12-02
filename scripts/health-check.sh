@@ -26,6 +26,6 @@ echo "[3/4] Backend health"
 docker compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read().decode())"
 
 echo "[4/4] Offline országkatalógus"
-docker compose exec -T api python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/offline/countries', timeout=10)); print('Elérhető országcsomagok:', len(d)); print('Magyarország HU:', next((x for x in d if x.get('code','').lower()=='hu'), 'még nincs telepítve'))"
+docker compose exec -T api python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/offline/countries', timeout=10)); p=d.get('packages', []); print('Elérhető országcsomagok:', d.get('count', len(p))); print('Magyarország HU:', next((x for x in p if x.get('code','').lower()=='hu'), 'még nincs telepítve'))"
 
 echo "Az alapvető szolgáltatás-ellenőrzések sikeresek."
