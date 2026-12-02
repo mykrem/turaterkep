@@ -1,6 +1,9 @@
+import { sha256 } from '@noble/hashes/sha256.js';
+
 export type OfflinePackageMeta = {
   code: string;
   sizeBytes: number;
+  sha256: string;
   chunkSize: number;
   totalChunks: number;
   downloadedChunks: number[];
@@ -37,6 +40,29 @@ async function transaction<T>(stores: string | string[], mode: IDBTransactionMod
   });
 }
 
+async function readChunk(code: string, index: number): Promise<Blob | undefined> {
+  const record = await transaction<{ data: Blob } | undefined>(
+    'chunks',
+    'readonly',
+    tx => tx.objectStore('chunks').get([code, index]),
+  );
+  return record?.data;
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function verifyPackage(meta: OfflinePackageMeta): Promise<boolean> {
+  const hash = sha256.create();
+  for (let index = 0; index < meta.totalChunks; index += 1) {
+    const chunk = await readChunk(meta.code, index);
+    if (!chunk) return false;
+    hash.update(new Uint8Array(await chunk.arrayBuffer()));
+  }
+  return toHex(hash.digest()) === meta.sha256.toLowerCase();
+}
+
 export async function listOfflinePackages(): Promise<OfflinePackageMeta[]> {
   return await transaction('packages', 'readonly', tx => tx.objectStore('packages').getAll());
 }
@@ -44,22 +70,33 @@ export async function listOfflinePackages(): Promise<OfflinePackageMeta[]> {
 export async function downloadCountryPackage(
   code: string,
   sizeBytes: number,
+  expectedSha256: string,
   downloadUrl: string,
   onProgress: (received: number, total: number) => void,
   signal: AbortSignal,
 ): Promise<void> {
+  if (!/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+    throw new Error('A szerver nem adott érvényes SHA-256 ellenőrzőösszeget ehhez a térképhez.');
+  }
+
   const existing = (await listOfflinePackages()).find(item => item.code === code);
-  const meta: OfflinePackageMeta = existing && existing.sizeBytes === sizeBytes
+  const meta: OfflinePackageMeta = existing && existing.sizeBytes === sizeBytes && existing.sha256 === expectedSha256.toLowerCase()
     ? existing
     : {
-        code, sizeBytes, chunkSize: CHUNK_SIZE, totalChunks: Math.ceil(sizeBytes / CHUNK_SIZE),
+        code, sizeBytes, sha256: expectedSha256.toLowerCase(),
+        chunkSize: CHUNK_SIZE, totalChunks: Math.ceil(sizeBytes / CHUNK_SIZE),
         downloadedChunks: [], completed: false, updatedAt: Date.now(),
       };
 
   if (meta.completed) {
-    onProgress(sizeBytes, sizeBytes);
-    return;
+    if (await verifyPackage(meta)) {
+      onProgress(sizeBytes, sizeBytes);
+      return;
+    }
+    await deleteOfflinePackage(code);
+    throw new Error('A korábban telepített térképcsomag sérült. Töröltem; indítsd újra a letöltést.');
   }
+
   await transaction('packages', 'readwrite', tx => tx.objectStore('packages').put(meta));
   let received = meta.downloadedChunks.reduce((sum, index) => sum + Math.min(CHUNK_SIZE, sizeBytes - index * CHUNK_SIZE), 0);
   onProgress(received, sizeBytes);
@@ -80,8 +117,8 @@ export async function downloadCountryPackage(
         : `Letöltési hiba: HTTP ${response.status}`);
     }
     const contentRange = response.headers.get('Content-Range');
-    if (!contentRange?.startsWith(`bytes ${start}-${end}/`)) {
-      throw new Error('A szerver hibás Content-Range választ adott.');
+    if (!contentRange?.startsWith(`bytes ${start}-${end}/${sizeBytes}`)) {
+      throw new Error('A szerver hibás Content-Range választ adott, vagy a csomag időközben megváltozott.');
     }
     const chunk = await response.blob();
     if (chunk.size !== end - start + 1) throw new Error('A letöltött adatblokk mérete hibás.');
@@ -93,10 +130,15 @@ export async function downloadCountryPackage(
     onProgress(received, sizeBytes);
   }
 
-  meta.completed = meta.downloadedChunks.length === meta.totalChunks;
+  if (meta.downloadedChunks.length !== meta.totalChunks) throw new Error('A csomag letöltése nem teljes.');
+  if (!(await verifyPackage(meta))) {
+    await deleteOfflinePackage(code);
+    throw new Error('A letöltött térképcsomag SHA-256 ellenőrzése sikertelen. A hibás csomagot töröltem.');
+  }
+
+  meta.completed = true;
   meta.updatedAt = Date.now();
   await transaction('packages', 'readwrite', tx => tx.objectStore('packages').put(meta));
-  if (!meta.completed) throw new Error('A csomag letöltése nem teljes.');
 }
 
 export async function deleteOfflinePackage(code: string): Promise<void> {
