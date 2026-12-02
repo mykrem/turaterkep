@@ -209,6 +209,7 @@ export default function App() {
     const map = mapRef.current;
     if (!map) return;
     try {
+      routeDataRef.current = { type: 'FeatureCollection', features: [] };
       const archiveUrl = new URL(`/offline-packages/${code}.pmtiles`, window.location.origin).toString();
       const archive = new PMTiles(archiveUrl);
       pmtilesProtocol.add(archive);
