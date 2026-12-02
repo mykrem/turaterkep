@@ -10,7 +10,7 @@ sudo apt-get update && sudo apt-get install -y curl && curl -fsSL https://raw.gi
 
 The installer installs Docker Engine and the Docker Compose plugin from Docker's signed Debian repository when missing, downloads the current `main` source archive, preserves an existing `.env`, `data/`, and `backups/` without copying or duplicating large offline packages, then prefers pulling the published multi-architecture GHCR images and starts them with Docker Compose. If the configured image tag is not published or the registry is unavailable, it safely falls back to a local ARM64 build. Set `TURATERKEP_PREFER_PREBUILT=false` to force a local build. The default install directory is `/opt/turaterkep`; override it with `TURATERKEP_INSTALL_DIR` if needed.
 
-When matching GHCR images are available, installation only downloads the ARM64 images and does not compile them on the Pi. Before the first published release, or if the configured tag cannot be pulled, the installer falls back to a local build. Later updates use the same one-line command; existing configuration and offline map data are preserved.
+When matching GHCR images are available, installation only downloads the ARM64 images and does not compile them on the Pi. Before the first published release, or if the configured tag cannot be pulled, the installer falls back to a local build. Later updates use the same one-line command; existing configuration and offline map data are preserved. The installer updates only the managed `TURATERKEP_VERSION` entry to match the downloaded application version; the remaining `.env` settings are retained.
 
 ## Runtime boundary
 
