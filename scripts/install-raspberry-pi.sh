@@ -80,9 +80,23 @@ if [[ ! -f .env ]]; then
   echo "FIGYELEM: létrejött az alap .env. A CORS_ORIGINS és TURATERKEP_PORT értékeket ellenőrizd."
 fi
 
-echo "[4/5] Compose konfiguráció ellenőrzése és ARM64 image-ek építése"
+echo "[4/5] Compose konfiguráció ellenőrzése"
 docker compose config --quiet
-docker compose up -d --build --remove-orphans
+
+# Prefer the published multi-architecture images. If this version has not been
+# published yet (or the registry is unavailable), build locally as a safe fallback.
+PREFER_PREBUILT="${TURATERKEP_PREFER_PREBUILT:-true}"
+if [[ "$PREFER_PREBUILT" == "true" ]] && docker compose pull; then
+  echo "Előre buildelt Docker image-ek letöltve; helyi build nem szükséges."
+  docker compose up -d --no-build --remove-orphans
+else
+  if [[ "$PREFER_PREBUILT" != "true" ]]; then
+    echo "Előre buildelt image-ek használata kikapcsolva."
+  else
+    echo "A kiadott image-ek nem érhetők el; helyi ARM64 build indul."
+  fi
+  docker compose up -d --build --remove-orphans
+fi
 
 echo "[5/5] Konténerek állapotának ellenőrzése"
 docker compose ps
