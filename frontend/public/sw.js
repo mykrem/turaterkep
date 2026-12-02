@@ -1,7 +1,7 @@
 const CACHE = 'turaterkep-shell-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg'];
 const DB_NAME = 'turaterkep-offline';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 function openOfflineDb() {
   return new Promise((resolve, reject) => {
@@ -12,6 +12,8 @@ function openOfflineDb() {
       if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks', { keyPath: ['code', 'index'] });
       if (!db.objectStoreNames.contains('route-cache')) db.createObjectStore('route-cache', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('country-routes')) db.createObjectStore('country-routes', { keyPath: 'code' });
+      if (!db.objectStoreNames.contains('route-indexes')) db.createObjectStore('route-indexes', { keyPath: 'code' });
+      if (!db.objectStoreNames.contains('route-chunks')) db.createObjectStore('route-chunks', { keyPath: ['countryCode', 'chunkId', 'sha256'] });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
