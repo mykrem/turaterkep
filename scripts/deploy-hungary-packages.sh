@@ -85,7 +85,16 @@ if [[ ! "$VERSION_DIR" =~ ^hu\.routes\.[0-9]{8}T[0-9]{6}Z\.d$ || ! -d "$STAGE_DI
 fi
 
 # Publish immutable chunks first; the new index is exposed only at the end.
-mv "$STAGE_DIR/$VERSION_DIR" "$TARGET_DIR/$VERSION_DIR"
+if [[ -e "$TARGET_DIR/$VERSION_DIR" ]]; then
+  if cmp -s "$STAGE_DIR/$VERSION_DIR/index.json" "$TARGET_DIR/$VERSION_DIR/index.json"; then
+    rm -rf "$STAGE_DIR/$VERSION_DIR"
+  else
+    echo "A céloldali verziókönyvtár létezik, de eltérő tartalmú; megszakítom a publikálást." >&2
+    exit 1
+  fi
+else
+  mv "$STAGE_DIR/$VERSION_DIR" "$TARGET_DIR/$VERSION_DIR"
+fi
 mv "$STAGE_DIR/hu.pmtiles" "$TARGET_DIR/hu.pmtiles"
 mv "$STAGE_DIR/hu.pmtiles.sha256" "$TARGET_DIR/hu.pmtiles.sha256"
 mv "$STAGE_DIR/hu.routes.index.json.sha256" "$TARGET_DIR/hu.routes.index.json.sha256"
