@@ -23,4 +23,12 @@ if [[ "$ROUTES_ONLY" != true ]]; then
   bash scripts/build-country-package.sh hu hungary "$HEAP"
 fi
 bash scripts/build-country-routes.sh hu HU
-echo "Kész. Ellenőrizd a data/packages/hu* fájlokat, majd futtasd: bash scripts/health-check.sh"
+
+if [[ "$ROUTES_ONLY" == true ]]; then
+  python3 scripts/verify-country-package.py data/packages --country hu --routes-only
+else
+  python3 scripts/verify-country-package.py data/packages --country hu
+fi
+
+echo "Kész: a magyarországi offline csomagok integritásellenőrzése sikeres."
+echo "Telepítés után futtasd: bash scripts/health-check.sh"
