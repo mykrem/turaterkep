@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, updateArrivalState, updateOffRouteState } from '../src/navigation';
+import { connectRouteSegments, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, updateArrivalState, updateOffRouteState } from '../src/navigation';
 
 test('matches GPS fixes to LineString and MultiLineString route geometry', () => {
   const line: GeoJSON.LineString = {
@@ -65,4 +65,34 @@ test('arrival counter resets when GPS leaves the endpoint tolerance', () => {
   expect(state).toEqual(INITIAL_ARRIVAL_STATE);
   state = updateArrivalState(state, 10, 40);
   expect(state).toEqual(INITIAL_ARRIVAL_STATE);
+});
+
+
+test('connects reversed OSM way members into one continuous route line', () => {
+  const connected = connectRouteSegments({
+    type: 'MultiLineString',
+    coordinates: [
+      [[19.001, 47.001], [19.002, 47.002]],
+      [[19.001, 47.001], [19.000, 47.000]],
+      [[19.003, 47.003], [19.002, 47.002]],
+    ],
+  });
+  expect(connected.coordinates).toHaveLength(1);
+  expect(connected.coordinates[0]).toHaveLength(4);
+  expect(connected.coordinates[0][0]).toEqual([19.000, 47.000]);
+  expect(connected.coordinates[0][3]).toEqual([19.003, 47.003]);
+});
+
+test('keeps disconnected route components separate and measures progress on the nearest component', () => {
+  const geometry = connectRouteSegments({
+    type: 'MultiLineString',
+    coordinates: [
+      [[19.000, 47.000], [19.001, 47.001]],
+      [[19.100, 47.100], [19.101, 47.101]],
+    ],
+  });
+  expect(geometry.coordinates).toHaveLength(2);
+  const match = matchPositionToRoute(geometry, [19.1005, 47.1005]);
+  expect(match?.lineIndex).toBe(1);
+  expect(match?.totalMeters).toBeLessThan(150);
 });
