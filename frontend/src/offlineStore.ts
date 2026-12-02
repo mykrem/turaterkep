@@ -27,12 +27,41 @@ type RouteCacheEntry = {
 };
 type CountryRouteEntry = { code: string; sha256: string; data: GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>; savedAt: number; byteLength: number };
 
+export type RouteChunkDescriptor = {
+  id: string;
+  file: string;
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+  size_bytes: number;
+  sha256: string;
+  feature_count?: number;
+};
+
+export type CountryRouteIndex = {
+  format: 'tura-route-grid-v1';
+  country: string;
+  directory: string;
+  grid_degrees: number;
+  route_count: number;
+  chunk_count: number;
+  chunks: RouteChunkDescriptor[];
+};
+
+type RouteIndexEntry = { code: string; sha256: string; index: CountryRouteIndex; savedAt: number; byteLength: number };
+type RouteChunkEntry = { countryCode: string; chunkId: string; sha256: string; data: Blob; savedAt: number; byteLength: number };
+
 const DB_NAME = 'turaterkep-offline';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const CHUNK_SIZE = 4 * 1024 * 1024;
 const MAX_ROUTE_CACHE_ENTRIES = 40;
 const MAX_ROUTE_CACHE_BYTES = 32 * 1024 * 1024;
 const MAX_SINGLE_ROUTE_CACHE_BYTES = 8 * 1024 * 1024;
+const MAX_ROUTE_INDEX_BYTES = 5 * 1024 * 1024;
+const MAX_ROUTE_CHUNK_ENTRIES = 120;
+const MAX_ROUTE_CHUNK_BYTES = 80 * 1024 * 1024;
+const MAX_SINGLE_ROUTE_CHUNK_BYTES = 12 * 1024 * 1024;
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -43,6 +72,8 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks', { keyPath: ['code', 'index'] });
       if (!db.objectStoreNames.contains('route-cache')) db.createObjectStore('route-cache', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('country-routes')) db.createObjectStore('country-routes', { keyPath: 'code' });
+      if (!db.objectStoreNames.contains('route-indexes')) db.createObjectStore('route-indexes', { keyPath: 'code' });
+      if (!db.objectStoreNames.contains('route-chunks')) db.createObjectStore('route-chunks', { keyPath: ['countryCode', 'chunkId', 'sha256'] });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('Nem sikerült megnyitni az offline tárhelyet.'));
@@ -175,6 +206,132 @@ export async function getCachedRoutes(
   return match.data;
 }
 
+export async function saveRouteIndex(
+  code: string,
+  expectedSha256: string,
+  raw: ArrayBuffer,
+): Promise<CountryRouteIndex> {
+  const digest = toHex(sha256(new Uint8Array(raw)));
+  if (digest !== expectedSha256.toLowerCase()) {
+    throw new Error('Az útvonal-index SHA-256 ellenőrzése sikertelen.');
+  }
+  if (raw.byteLength > MAX_ROUTE_INDEX_BYTES) throw new Error('Az útvonal-index túl nagy a helyi tároláshoz.');
+  const index = JSON.parse(new TextDecoder().decode(raw)) as CountryRouteIndex;
+  if (index.format !== 'tura-route-grid-v1' || !Array.isArray(index.chunks)) {
+    throw new Error('Az útvonal-index formátuma érvénytelen.');
+  }
+  for (const chunk of index.chunks) {
+    if (
+      typeof chunk.id !== 'string' || typeof chunk.file !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(chunk.sha256) ||
+      ![chunk.west, chunk.south, chunk.east, chunk.north, chunk.size_bytes].every(Number.isFinite) ||
+      chunk.west >= chunk.east || chunk.south >= chunk.north || chunk.size_bytes < 0
+    ) {
+      throw new Error('Az útvonal-index érvénytelen chunk-bejegyzést tartalmaz.');
+    }
+  }
+  await transaction('route-indexes', 'readwrite', tx => tx.objectStore('route-indexes').put({
+    code, sha256: digest, index, savedAt: Date.now(), byteLength: raw.byteLength,
+  } satisfies RouteIndexEntry));
+  return index;
+}
+
+export async function getCachedRouteIndex(
+  code: string,
+  expectedSha256?: string,
+): Promise<{ index: CountryRouteIndex; sha256: string } | null> {
+  const entry = await transaction<RouteIndexEntry | undefined>(
+    'route-indexes', 'readonly', tx => tx.objectStore('route-indexes').get(code),
+  );
+  if (!entry || entry.index.format !== 'tura-route-grid-v1' || !Array.isArray(entry.index.chunks)) return null;
+  if (expectedSha256 && entry.sha256 !== expectedSha256.toLowerCase()) return null;
+  try {
+    await transaction('route-indexes', 'readwrite', tx =>
+      tx.objectStore('route-indexes').put({ ...entry, savedAt: Date.now() }),
+    );
+  } catch {
+    // Recency updates must never prevent an offline index hit.
+  }
+  return { index: entry.index, sha256: entry.sha256 };
+}
+
+function isFeatureCollection(
+  value: unknown,
+): value is GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties> {
+  if (!value || typeof value !== 'object') return false;
+  const collection = value as { type?: unknown; features?: unknown };
+  return collection.type === 'FeatureCollection' && Array.isArray(collection.features);
+}
+
+async function evictRouteChunkCache(): Promise<void> {
+  const entries = await transaction<RouteChunkEntry[]>(
+    'route-chunks', 'readonly', tx => tx.objectStore('route-chunks').getAll(),
+  );
+  let totalBytes = entries.reduce((sum, item) => sum + item.byteLength, 0);
+  const ordered = entries.sort((a, b) => a.savedAt - b.savedAt);
+  const remove: RouteChunkEntry[] = [];
+  while (ordered.length - remove.length > MAX_ROUTE_CHUNK_ENTRIES || totalBytes > MAX_ROUTE_CHUNK_BYTES) {
+    const oldest = ordered[remove.length];
+    if (!oldest) break;
+    remove.push(oldest);
+    totalBytes -= oldest.byteLength;
+  }
+  if (remove.length === 0) return;
+  await transaction('route-chunks', 'readwrite', tx => {
+    const store = tx.objectStore('route-chunks');
+    for (const entry of remove) store.delete([entry.countryCode, entry.chunkId, entry.sha256]);
+    return store.getAllKeys();
+  });
+}
+
+export async function saveRouteChunk(
+  countryCode: string,
+  chunkId: string,
+  expectedSha256: string,
+  raw: ArrayBuffer,
+): Promise<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties>> {
+  const digest = toHex(sha256(new Uint8Array(raw)));
+  if (digest !== expectedSha256.toLowerCase()) {
+    throw new Error(`Az útvonal-chunk SHA-256 ellenőrzése sikertelen: ${chunkId}`);
+  }
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(raw));
+  if (!isFeatureCollection(parsed)) throw new Error(`Az útvonal-chunk GeoJSON formátuma érvénytelen: ${chunkId}`);
+  if (raw.byteLength <= MAX_SINGLE_ROUTE_CHUNK_BYTES) {
+    await transaction('route-chunks', 'readwrite', tx => tx.objectStore('route-chunks').put({
+      countryCode, chunkId, sha256: digest,
+      data: new Blob([raw], { type: 'application/geo+json' }),
+      savedAt: Date.now(), byteLength: raw.byteLength,
+    } satisfies RouteChunkEntry));
+    try {
+      await evictRouteChunkCache();
+    } catch {
+      // A downloaded response remains usable even if LRU cleanup is blocked.
+    }
+  }
+  return parsed;
+}
+
+export async function getCachedRouteChunk(
+  countryCode: string,
+  chunkId: string,
+  expectedSha256: string,
+): Promise<GeoJSON.FeatureCollection<GeoJSON.Geometry, GeoJSON.GeoJsonProperties> | null> {
+  const entry = await transaction<RouteChunkEntry | undefined>(
+    'route-chunks', 'readonly',
+    tx => tx.objectStore('route-chunks').get([countryCode, chunkId, expectedSha256.toLowerCase()]),
+  );
+  if (!entry) return null;
+  try {
+    await transaction('route-chunks', 'readwrite', tx =>
+      tx.objectStore('route-chunks').put({ ...entry, savedAt: Date.now() }),
+    );
+  } catch {
+    // The local chunk is still valid when the recency write fails.
+  }
+  const parsed: unknown = JSON.parse(await entry.data.text());
+  return isFeatureCollection(parsed) ? parsed : null;
+}
+
 export async function downloadCountryPackage(
   code: string,
   sizeBytes: number,
@@ -256,14 +413,22 @@ export async function downloadCountryPackage(
 export async function deleteOfflinePackage(code: string): Promise<void> {
   const db = await openDatabase();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(['packages', 'chunks', 'country-routes'], 'readwrite');
+    const tx = db.transaction(['packages', 'chunks', 'country-routes', 'route-indexes', 'route-chunks'], 'readwrite');
     tx.objectStore('packages').delete(code);
     tx.objectStore('country-routes').delete(code);
+    tx.objectStore('route-indexes').delete(code);
     const cursor = tx.objectStore('chunks').openCursor();
     cursor.onsuccess = () => {
       const item = cursor.result;
       if (!item) return;
       if ((item.value as { code: string }).code === code) item.delete();
+      item.continue();
+    };
+    const routeCursor = tx.objectStore('route-chunks').openCursor();
+    routeCursor.onsuccess = () => {
+      const item = routeCursor.result;
+      if (!item) return;
+      if ((item.value as RouteChunkEntry).countryCode === code) item.delete();
       item.continue();
     };
     tx.oncomplete = () => { db.close(); resolve(); };
