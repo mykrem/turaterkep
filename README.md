@@ -94,3 +94,28 @@ The service worker and application use the same IndexedDB schema version for off
 ## Safe route package updates
 
 The SHA-256 digest of the active route index is also its immutable package version. The country catalogue exposes it as `routes_version`; the index endpoint returns it in both `X-Content-SHA256` and `ETag`. Every chunk request is pinned to the exact index digest used by the browser. The route builder stores an identical `index.json` snapshot inside each immutable versioned chunk directory before publishing the new active index. If a package is updated while a viewport is loading, the API can still serve chunks from the previously requested version instead of mixing files from two releases. The browser verifies the new index before replacing its cached index; old chunks remain separately keyed by their own checksums and are gradually evicted by the existing LRU limit.
+
+
+## Route package version retention
+
+Immutable route chunk directories are retained so browsers with an older index can finish in-flight requests after a package update. To inspect cleanup candidates, run this on the host that stores `data/packages`:
+
+```sh
+python3 scripts/cleanup-route-versions.py
+```
+
+The command is a dry run by default. It always protects the active index directory, keeps at least the two newest version directories per country, and does not remove directories younger than seven days. Review the report before deleting anything. To apply the same policy:
+
+```sh
+python3 scripts/cleanup-route-versions.py --apply
+```
+
+You can inspect one country or adjust the retention policy:
+
+```sh
+python3 scripts/cleanup-route-versions.py --country hu
+python3 scripts/cleanup-route-versions.py --keep 3 --min-age-hours 336
+python3 scripts/cleanup-route-versions.py --country hu --keep 2 --min-age-hours 168 --apply
+```
+
+The cleanup is deliberately not scheduled automatically. Run it manually after confirming that the package directory is healthy; this avoids deleting versions unexpectedly while deployments or long-running client requests are active.
