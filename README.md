@@ -162,3 +162,8 @@ npm run test:e2e
 The tests verify that route indexes and GeoJSON chunks survive a page reload, that a PMTiles download interrupted after its first 4 MiB range resumes from the next missing range, and that the service worker serves a byte range spanning two stored chunks while the browser is offline. A separate end-to-end scenario opens an installed country map in the actual application, simulates a pruned immutable route-index snapshot, then interrupts the replacement chunk request with a network-disconnect error. The test verifies that the viewport is reported as partial and that a manual retry after connectivity is restored downloads the missing chunk and completes the view. Test fixtures are served locally by Vite and Playwright; no external map or tile service is required.
 
 CI installs Chromium, builds the frontend, and runs the browser integration suite.
+
+
+## GPS track recording
+
+The map can record a hike using the device's browser geolocation API. Recording works without a network connection when the app is installed or served over HTTPS and location permission is granted. GPS fixes with accuracy worse than 50 metres are ignored; points are saved incrementally in IndexedDB so a reload or temporary loss of connectivity does not discard the recorded track. An unfinished recording is restored as paused on the next app launch and can be resumed. Completed tracks can be exported as GPX 1.1 files. Track data remains on the device; the app does not upload it to the server. Browser geolocation requires a secure context and suitable device GPS/location services.
