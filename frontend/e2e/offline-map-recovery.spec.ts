@@ -97,7 +97,7 @@ test('offline country map recovers from a stale route index and loads the new ch
 
   await page.route('**/api/offline/countries', async route => {
     catalogRequests += 1;
-    const digest = catalogRequests === 1 ? oldIndexSha : newIndexSha;
+    const digest = catalogRequests <= 2 ? oldIndexSha : newIndexSha;
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
