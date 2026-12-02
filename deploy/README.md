@@ -21,6 +21,8 @@ All persistent Túratérkép application components run in Docker Compose contai
 
 No host-installed Python, Node.js, Nginx, database, application daemon, cron job, or application systemd service is required. The only persistent host service required by the deployment is the Docker Engine daemon (with containerd as its runtime dependency). Do not enable the optional route-cleanup systemd timer on the host. Run maintenance with `bash scripts/cleanup-route-versions-container.sh`; it executes inside the API image. No host Python, cron, or application systemd service is needed.
 
+The backend accepts the following `.env` tuning values, which Compose passes into the API container: `ROUTE_CACHE_TTL` (900 seconds), `ROUTE_CACHE_MAX_ENTRIES` (256 entries), `OVERPASS_MAX_CONCURRENT_REQUESTS` (4 per API process), `OVERPASS_MAX_RETRIES` (1 retry, maximum 2), `MAX_BBOX_AREA` (25 square degrees), and `OVERPASS_URL`. The cache and concurrency limit are per process; increasing the number of API workers increases the aggregate upstream request budget.
+
 The API container runs as its unprivileged application user, has a read-only container filesystem, drops Linux capabilities, and enables `no-new-privileges`. The `/data` bind mount is technically writable at the Docker mount level so that separate maintenance containers can update packages, but the normal API process (UID 10001) is a read-only consumer and must not modify package files. Maintenance commands run as one-off root containers and are not persistent services. The frontend also enables `no-new-privileges`. Docker publishes only the configured frontend port; the API remains on the internal Compose network. Use HTTPS through a trusted reverse proxy or tunnel before enabling browser GPS features. Do not expose the FastAPI port directly to the internet.
 
 ## Updating
@@ -36,7 +38,7 @@ cd /opt/turaterkep
 bash scripts/backup-data.sh
 ```
 
-The script creates a timestamped compressed archive under `./backups`. Keep backups outside the SD card or disk hosting the application. To restore, stop the stack, recreate the `data/` directory, extract the archive into it with `tar -C data -xzf /path/to/backup.tar.gz`, then start the stack again.
+The script creates a timestamped compressed archive under `./backups`, validates the gzip stream before publishing it, and writes the archive and checksum atomically with private file permissions. It backs up `data/` only; it does not include `.env` or application source. Store a separate protected copy of `.env` because it may contain deployment secrets. Keep both backups outside the SD card or disk hosting the application. To restore data, stop the stack, recreate the `data/` directory, extract the archive into it with `tar -C data -xzf /path/to/backup.tar.gz`, then start the stack again.
 
 ## Operational checks
 
