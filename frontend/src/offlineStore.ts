@@ -23,12 +23,15 @@ type RouteCacheEntry = {
   bounds: RouteCacheBounds;
   data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>;
   savedAt: number;
+  byteLength: number;
 };
 
 const DB_NAME = 'turaterkep-offline';
 const DB_VERSION = 2;
 const CHUNK_SIZE = 4 * 1024 * 1024;
-const MAX_ROUTE_CACHE_ENTRIES = 80;
+const MAX_ROUTE_CACHE_ENTRIES = 40;
+const MAX_ROUTE_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_SINGLE_ROUTE_CACHE_BYTES = 8 * 1024 * 1024;
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -91,15 +94,25 @@ export async function saveRouteCache(
   bounds: RouteCacheBounds,
   data: GeoJSON.FeatureCollection<GeoJSON.LineString, GeoJSON.GeoJsonProperties>,
 ): Promise<void> {
-  const entry: RouteCacheEntry = { id: routeCacheId(bounds), bounds, data, savedAt: Date.now() };
+  const byteLength = new Blob([JSON.stringify(data)]).size;
+  if (byteLength > MAX_SINGLE_ROUTE_CACHE_BYTES) return;
+  const entry: RouteCacheEntry = { id: routeCacheId(bounds), bounds, data, savedAt: Date.now(), byteLength };
   await transaction('route-cache', 'readwrite', tx => tx.objectStore('route-cache').put(entry));
   const entries = await transaction<RouteCacheEntry[]>('route-cache', 'readonly', tx => tx.objectStore('route-cache').getAll());
-  if (entries.length > MAX_ROUTE_CACHE_ENTRIES) {
-    const oldest = entries.sort((a, b) => a.savedAt - b.savedAt).slice(0, entries.length - MAX_ROUTE_CACHE_ENTRIES);
+  let totalBytes = entries.reduce((sum, item) => sum + item.byteLength, 0);
+  const ordered = entries.sort((a, b) => a.savedAt - b.savedAt);
+  const remove: RouteCacheEntry[] = [];
+  while (ordered.length - remove.length > MAX_ROUTE_CACHE_ENTRIES || totalBytes > MAX_ROUTE_CACHE_BYTES) {
+    const oldest = ordered[remove.length];
+    if (!oldest) break;
+    remove.push(oldest);
+    totalBytes -= oldest.byteLength;
+  }
+  if (remove.length > 0) {
     const db = await openDatabase();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('route-cache', 'readwrite');
-      for (const item of oldest) tx.objectStore('route-cache').delete(item.id);
+      for (const item of remove) tx.objectStore('route-cache').delete(item.id);
       tx.oncomplete = () => { db.close(); resolve(); };
       tx.onerror = () => { db.close(); reject(tx.error); };
     });
