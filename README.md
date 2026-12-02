@@ -84,3 +84,6 @@ The route package builder also creates a 1-degree spatial grid in an immutable v
 For indexed country packages, the browser downloads the route index once and then requests only the grid chunks intersecting the visible map. The index checksum comes from the package catalogue; each chunk is verified against its SHA-256 entry before it is stored. The IndexedDB cache keeps the index and individual chunk blobs, rechecks chunk hashes on reads, and evicts least-recently-used chunks when it exceeds 120 entries or 80 MiB. A single chunk larger than 12 MiB is used for the current view but is not persisted. Removing an offline map package also removes that country's cached route index and chunks.
 
 When the network is unavailable, the browser uses its previously verified local index and chunks. A viewport may be incomplete when some of its required chunks have never been downloaded or have been evicted; the status bar reports missing chunks. Legacy single-file route packages continue to use viewport requests and the older bounded viewport cache.
+
+
+Indexed viewport responses are cached as reusable viewport snapshots only when every required spatial chunk was loaded. Partial offline views are displayed with a missing-chunk count but are not stored as complete snapshots.
