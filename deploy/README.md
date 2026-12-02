@@ -8,9 +8,9 @@ On a clean Raspberry Pi running Debian 12 or newer, 64-bit ARM, run this single 
 sudo apt-get update && sudo apt-get install -y curl && curl -fsSL https://raw.githubusercontent.com/mykrem/turaterkep/main/scripts/install-raspberry-pi.sh | sudo bash
 ```
 
-The installer installs Docker Engine and the Docker Compose plugin from Docker's signed Debian repository when missing, downloads the current `main` source archive, preserves an existing `.env`, `data/`, and `backups/` without copying or duplicating large offline packages, then builds and starts the application with Docker Compose. The default install directory is `/opt/turaterkep`; override it with `TURATERKEP_INSTALL_DIR` if needed.
+The installer installs Docker Engine and the Docker Compose plugin from Docker's signed Debian repository when missing, downloads the current `main` source archive, preserves an existing `.env`, `data/`, and `backups/` without copying or duplicating large offline packages, then prefers pulling the published multi-architecture GHCR images and starts them with Docker Compose. If the configured image tag is not published or the registry is unavailable, it safely falls back to a local ARM64 build. Set `TURATERKEP_PREFER_PREBUILT=false` to force a local build. The default install directory is `/opt/turaterkep`; override it with `TURATERKEP_INSTALL_DIR` if needed.
 
-The first installation builds the ARM64 images on the Pi and can take several minutes. Ensure sufficient free disk space. Later updates use the same one-line command; existing configuration and offline map data are preserved.
+When matching GHCR images are available, installation only downloads the ARM64 images and does not compile them on the Pi. Before the first published release, or if the configured tag cannot be pulled, the installer falls back to a local build. Later updates use the same one-line command; existing configuration and offline map data are preserved.
 
 ## Runtime boundary
 
@@ -65,7 +65,7 @@ Use `--routes-only` to skip Planetiler. Transfer the resulting package to the Pi
 
 ## Published container images
 
-The Compose file supports GHCR images, but the first-install bootstrap currently builds from source on the Pi. A future release workflow can switch the default installer to pulling prebuilt multi-architecture images once a tagged release has actually been published.
+The Compose file uses versioned GHCR images. The installer prefers those prebuilt multi-architecture images; until a matching tag is published it falls back to building from source on the Pi. The release workflow publishes `linux/amd64` and `linux/arm64` images only after validation succeeds.
 
 ## Operational limitations
 
