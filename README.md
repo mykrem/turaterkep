@@ -19,7 +19,7 @@ An OSM `route=hiking` relation is evidence that a route is mapped, not proof tha
 
 ## Repository status
 
-This repository now includes a first FastAPI backend. The map client requests hiking relation GeoJSON through the backend, which applies bounding-box limits and short-lived in-memory caching. The official-route registry is intentionally empty until verified records and authoritative sources are supplied. The backend lists PMTiles files placed in its persistent package directory and supports HTTP byte-range downloads. The frontend now downloads packages in resumable 4 MB chunks into IndexedDB. Its service worker serves completed local archives with HTTP Range responses, and MapLibre reads them through the PMTiles protocol. The offline renderer expects an OpenMapTiles-compatible vector tile schema. A Planetiler-based country package build script is available under `scripts/`; country archives are generated on demand and are not committed to Git.
+This repository now includes a first FastAPI backend. The map client requests hiking relation GeoJSON through the backend, which applies bounding-box limits and short-lived in-memory caching. The official-route registry is intentionally empty until verified records and authoritative sources are supplied. The backend lists PMTiles files placed in its persistent package directory and supports HTTP byte-range downloads. The frontend now downloads packages in resumable 4 MB chunks into IndexedDB and verifies the complete archive with an incremental SHA-256 calculation before marking it installed. The API reads the expected checksum from the generated `.pmtiles.sha256` sidecar and the UI blocks downloads when that checksum is missing. Its service worker serves completed local archives with HTTP Range responses, and MapLibre reads them through the PMTiles protocol. The offline renderer expects an OpenMapTiles-compatible vector tile schema. A Planetiler-based country package build script is available under `scripts/`; country archives are generated on demand and are not committed to Git.
 
 ## Development
 
@@ -49,7 +49,7 @@ The app is served on port 8080 by default. Set `TURATERKEP_PORT` to change the h
 2. Improve OSM relation processing, line merging, pagination/limits and persistent caching.
 3. Populate the curated official-route registry with verified source provenance.
 4. Expand and validate the Planetiler country package build/publish pipeline.
-5. Add browser-side checksum verification, storage quota handling and robust interrupted-download recovery.
+5. Add browser storage quota handling, package-version management and signed manifests.
 6. Add secure authenticated administration and a one-action GitHub deployment/update workflow.
 
 ## Licence
@@ -61,4 +61,4 @@ The application code is intended to be released under the MIT licence. Map data 
 
 Country archives are expected at `/data/packages/{iso2}.pmtiles` and must contain OpenMapTiles-compatible vector tiles with the common `water`, `landcover`, `landuse`, `park`, `waterway`, `transportation`, `building`, and `boundary` source layers. The current map style deliberately avoids remote glyph and sprite dependencies. The browser stores downloaded archives in IndexedDB in 4 MiB chunks; the service worker exposes completed archives through local HTTP Range responses at `/offline-packages/{iso2}.pmtiles`.
 
-The download endpoint supports single byte ranges, allowing downloads to resume without retransmitting completed chunks. Browser storage limits still apply and vary by device/browser. Package creation, checksum/signature verification, and publishing are separate deployment tasks and are not yet automated.
+The download endpoint supports single byte ranges, allowing downloads to resume without retransmitting completed chunks. Browser storage limits still apply and vary by device/browser. SHA-256 checks detect accidental corruption or mismatched package data; they do not authenticate the publisher, so signed manifests are a future hardening step.
