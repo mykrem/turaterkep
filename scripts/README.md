@@ -87,14 +87,32 @@ Each build writes to a new immutable versioned chunk directory and atomically pu
 The active index SHA-256 is the route package version. Each generated versioned chunk directory contains an `index.json` snapshot byte-for-byte identical to the active index published for that build. The builder moves the completed directory into place before replacing the active index and checksum sidecar. The API accepts `index_sha256` on chunk requests and resolves the matching immutable snapshot, allowing requests already in progress to finish against the version they loaded. Do not remove old version directories while clients may still request them; retain them during normal updates and clean them only as a separate maintenance operation.
 
 
-## Retention and cleanup of old route versions
+## Retention, storage budgets, and cleanup
 
-The builder publishes immutable `{iso2}.routes.{build-id}.d` directories. They are intentionally retained across updates so requests pinned to a previous index can complete. Use the cleanup utility from the repository root:
+The builder publishes immutable `{iso2}.routes.{build-id}.d` directories. They remain available so requests pinned to a previous index can complete. The builder and cleanup utility take an exclusive lock on `data/packages/.route-package.lock`; run both as the same operating-system account.
+
+Inspect cleanup candidates (dry run):
 
 ```sh
 python3 scripts/cleanup-route-versions.py
 ```
 
-It performs a dry run unless `--apply` is supplied. By default it keeps the two newest versions per country, always protects the directory referenced by the active index, and applies a seven-day minimum age before deletion. It validates active index paths and only considers directories matching the strict country/build timestamp naming pattern. Optional `--country hu`, `--keep N`, and `--min-age-hours N` arguments narrow or tune the policy.
+Default policy per country:
 
-Review the dry-run output before applying cleanup. The utility is not automatically scheduled.
+- Protect the active index directory.
+- Keep the two newest versions.
+- Protect every version younger than 168 hours.
+- Enforce at most four versions and 8 GiB of version directories, deleting the oldest eligible versions first.
+- If active/recent/minimum-retention versions prevent a limit from being met, print a warning and preserve them.
+
+Apply only after reviewing the report:
+
+```sh
+python3 scripts/cleanup-route-versions.py --apply
+```
+
+Options: `--country hu`, `--keep N`, `--max-versions N`, `--max-country-bytes N` (bytes; zero disables the size limit), and `--min-age-hours N`. The maximum version count must be at least the `--keep` value.
+
+### Optional systemd timer
+
+The opt-in weekly service and timer are in `scripts/systemd/`. Edit `turaterkep-route-cleanup.service` to use the deployment's actual checkout path and service account. The route builder and timer service must run as the same account to share the lock. Installation steps are documented in the root README. The timer is not enabled automatically.
