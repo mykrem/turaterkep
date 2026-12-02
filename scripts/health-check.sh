@@ -30,7 +30,7 @@ docker compose exec -T api python -c "import json,urllib.request; d=json.load(ur
 
 echo "[5/5] Helyi Magyarország csomag integritása"
 if [[ -f data/packages/hu.pmtiles ]]; then
-  python3 scripts/verify-country-package.py data/packages --country hu
+  docker compose run --rm --no-deps --user 0:0 -v "$ROOT_DIR/scripts:/maintenance:ro" api python /maintenance/verify-country-package.py /data/packages --country hu
 else
   echo "Magyarország offline térképcsomagja még nincs a szerveren; az alkalmazás ettől még elindulhat."
 fi
