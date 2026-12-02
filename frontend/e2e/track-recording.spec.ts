@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('records GPS points offline, recovers a paused track and exports GPX', async ({ page, context }) => {
+test('records GPS points offline, recovers a paused track and exports GPX', async ({ page }) => {
   await page.addInitScript(() => {
     let nextId = 1;
     const watchers = new Map<number, PositionCallback>();
