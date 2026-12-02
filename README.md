@@ -145,3 +145,20 @@ The 8 GiB budget applies to immutable route-version directories only; it does no
 ### Stale offline route index recovery
 
 When a client has cached an older immutable route index and a requested chunk returns HTTP 409 (the old snapshot has already been pruned) or 404 (a chunk from that snapshot is no longer available), the frontend discards its in-memory catalogue, fetches the current catalogue/index, and retries the visible viewport once. It then reports any remaining missing chunks instead of retrying indefinitely. Chunks already verified in IndexedDB remain reusable by their SHA-256 identity.
+
+
+## Browser-based offline integration tests
+
+The frontend includes a dedicated Vite test page at `/offline-test.html` and Playwright coverage. The browser test uses real Chromium IndexedDB and a registered service worker; PMTiles fixture responses are provided locally by the test, so no external map or tile service is needed.
+
+Run locally from `frontend/`:
+
+```sh
+npm install
+npx playwright install chromium
+npm run test:e2e
+```
+
+The test verifies that route indexes and GeoJSON chunks survive a page reload, that a PMTiles download interrupted after its first 4 MiB range resumes from the next missing range, and that the service worker serves a byte range spanning two stored chunks while the browser is offline. The test fixture is separate from the production app entry point and is served by Vite during the test run.
+
+CI installs Chromium, builds the frontend, and runs the browser integration suite.
