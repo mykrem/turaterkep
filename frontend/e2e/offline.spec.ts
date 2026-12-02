@@ -1,11 +1,45 @@
 import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 
 const packageSize = 4 * 1024 * 1024 + 128;
 const packageBytes = Buffer.alloc(packageSize);
 for (let index = 0; index < packageBytes.length; index += 1) packageBytes[index] = index % 251;
 const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
-const blankTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=', 'base64');
+function crc32(bytes: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const name = Buffer.from(type, 'ascii');
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const checksum = Buffer.alloc(4);
+  checksum.writeUInt32BE(crc32(Buffer.concat([name, data])));
+  return Buffer.concat([length, name, data, checksum]);
+}
+
+function transparentPng(): Buffer {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(1, 0);
+  header.writeUInt32BE(1, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const pixel = Buffer.from([0, 0, 0, 0, 0]);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(pixel)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+const blankTile = transparentPng();
 
 test('offline route data persists and PMTiles ranges work without network', async ({ page, context }) => {
   await page.route('**/__fixtures__/hu.pmtiles', async route => {
