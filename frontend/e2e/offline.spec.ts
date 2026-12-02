@@ -5,7 +5,7 @@ const packageSize = 4 * 1024 * 1024 + 128;
 const packageBytes = Buffer.alloc(packageSize);
 for (let index = 0; index < packageBytes.length; index += 1) packageBytes[index] = index % 251;
 const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
-const blankTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqWQAAAAASUVORK5CYII=', 'base64');
+const blankTile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=', 'base64');
 
 test('offline route data persists and PMTiles ranges work without network', async ({ page, context }) => {
   await page.route('**/__fixtures__/hu.pmtiles', async route => {
