@@ -649,6 +649,11 @@ export default function App() {
       setMapReady(true);
       setStatus(current => current === 'Térkép betöltése…' ? 'Nagyíts rá egy területre: az útvonalak automatikusan betöltődnek.' : current);
     });
+    // Show the attribution first, then fold it into its info button.
+    map.on('style.load', () => setTimeout(() => {
+      map.getContainer().querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show')?.classList.remove('maplibregl-compact-show');
+      map.getContainer().querySelector('details.maplibregl-ctrl-attrib')?.removeAttribute('open');
+    }, 5000));
     map.on('click', handleMapClick);
     map.on('mousemove', event => {
       const hit = featureAt(map, event.point, POI_LAYERS, 8) ?? featureAt(map, event.point, ROUTE_HIT_LAYERS, 2);

@@ -19,3 +19,4 @@
 html,body{background:#17251e;overflow:hidden;overscroll-behavior:none}.app-shell{position:fixed;inset:0;height:auto}.topbar{box-sizing:content-box;padding-top:env(safe-area-inset-top);padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}.statusbar{box-sizing:content-box;padding-bottom:env(safe-area-inset-bottom);padding-left:max(13px,env(safe-area-inset-left));padding-right:max(13px,env(safe-area-inset-right))}.map-search input{font-size:16px}
 @media(max-width:600px){.topbar{padding-left:max(13px,env(safe-area-inset-left));padding-right:max(13px,env(safe-area-inset-right))}}
 @media(display-mode:standalone){.app-shell{bottom:auto;height:100vh}}
+.map{background:#edf0e8}.maplibregl-ctrl-attrib.maplibregl-compact{background:#fff}
