@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl, { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
-import { PMTiles, Protocol } from 'pmtiles';
+import { PMTiles, Protocol, Source } from 'pmtiles';
+import InstallPrompt from './InstallPrompt';
+import { labelPaint, POI_PAINT, protomapsStyle, ROUTE_COLOR } from './mapStyles';
+import { poiPopupContent } from './poi';
 import { ArrivalState, connectRouteSegments, reverseRouteGeometry, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateArrivalState, updateOffRouteState } from './navigation';
 import {
   deleteOfflinePackage,
@@ -23,6 +26,7 @@ import {
   getTrackPoints,
   listTracks,
   updateTrack,
+  readPackageRange,
 } from './offlineStore';
 
 type RouteProperties = {
@@ -41,6 +45,11 @@ type CountryPackage = { code: string; name: string; format: string; size_bytes: 
 type SearchPlace = { name: string; type: string; lat: number; lon: number; bounds: [number, number, number, number] | null };
 type DownloadState = { received: number; total: number; active: boolean };
 
+const AUTO_ROUTE_ZOOM = 10;
+const POI_ZOOM = 13;
+const POI_LAYERS = ['poi-dot', 'offline-poi'];
+const ROUTE_HIT_LAYERS = ['official-routes-hit', 'hiking-routes-hit'];
+const EMPTY_COLLECTION: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 const OFFLINE_COUNTRY_KEY = 'turaterkep-offline-country';
 const countryNames = new Intl.DisplayNames(['hu'], { type: 'region' });
 const pmtilesProtocol = new Protocol();
@@ -175,9 +184,19 @@ function offlineStyle(archiveUrl: string): StyleSpecification {
       { id: 'road-label', type: 'symbol', source: 'offline', 'source-layer': 'transportation_name', minzoom: 13, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#6b6256', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
       { id: 'water-label', type: 'symbol', source: 'offline', 'source-layer': 'water_name', layout: { 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#3c7391', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
       { id: 'peak-label', type: 'symbol', source: 'offline', 'source-layer': 'mountain_peak', minzoom: 10, layout: { 'text-field': ['concat', '▲ ', ['coalesce', ['get', 'name'], ''], ['case', ['has', 'ele'], ['concat', ' ', ['to-string', ['get', 'ele']], ' m'], '']], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#6b4a2b', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
+      { id: 'offline-poi', type: 'circle', source: 'offline', 'source-layer': 'poi', minzoom: 13, paint: POI_PAINT },
       { id: 'place-label', type: 'symbol', source: 'offline', 'source-layer': 'place', layout: { 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': ['match', ['get', 'class'], 'country', 16, 'city', 15, 'town', 13, 11], 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }, paint: { 'text-color': '#2b332d', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } },
     ],
   };
+}
+
+/** Byte source over the installed package; needs no service worker or secure context. */
+class InstalledPackageSource implements Source {
+  constructor(private key: string, private meta: OfflinePackageMeta) {}
+  getKey() { return this.key; }
+  async getBytes(offset: number, length: number) {
+    return { data: await readPackageRange(this.meta, offset, length), etag: this.meta.sha256 };
+  }
 }
 
 export default function App() {
@@ -230,6 +249,15 @@ export default function App() {
   const [searchRoutes, setSearchRoutes] = useState<GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>[]>([]);
   const [searchMessage, setSearchMessage] = useState('');
   const searchRequestRef = useRef<AbortController | null>(null);
+  const [overlayVisible, setOverlayVisible] = useState(true);
+  const [poisVisible, setPoisVisible] = useState(true);
+  const overlayVisibleRef = useRef(overlayVisible);
+  const poisVisibleRef = useRef(poisVisible);
+  overlayVisibleRef.current = overlayVisible;
+  poisVisibleRef.current = poisVisible;
+  const poiDataRef = useRef<GeoJSON.FeatureCollection>(EMPTY_COLLECTION);
+  const poiRequestRef = useRef<AbortController | null>(null);
+  const poiDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const routesVisibleRef = useRef(routesVisible);
   const officialVisibleRef = useRef(officialVisible);
   routesVisibleRef.current = routesVisible;
@@ -477,7 +505,7 @@ export default function App() {
   }
 
   function scheduleRouteLoad(delay = 280) {
-    if (!routeLoadEnabledRef.current) return;
+    if (!routeLoadEnabledRef.current && (mapRef.current?.getZoom() ?? 0) < AUTO_ROUTE_ZOOM) return;
     if (routeDebounceRef.current !== null) clearTimeout(routeDebounceRef.current);
     routeRequestIdRef.current += 1;
     routeRequestRef.current?.abort();
@@ -488,7 +516,82 @@ export default function App() {
     }, delay);
   }
 
+  function schedulePoiLoad() {
+    if (poiDebounceRef.current !== null) clearTimeout(poiDebounceRef.current);
+    poiRequestRef.current?.abort();
+    poiDebounceRef.current = setTimeout(() => void loadPois(), 400);
+  }
+
+  async function loadPois() {
+    const map = mapRef.current;
+    // Offline maps carry their own POIs in the vector tiles.
+    if (!map || offlineCountryRef.current || !poisVisibleRef.current || map.getZoom() < POI_ZOOM) return;
+    const controller = new AbortController();
+    poiRequestRef.current = controller;
+    const bounds = map.getBounds();
+    const params = new URLSearchParams({
+      south: bounds.getSouth().toFixed(5), west: bounds.getWest().toFixed(5),
+      north: bounds.getNorth().toFixed(5), east: bounds.getEast().toFixed(5),
+    });
+    try {
+      const response = await fetch('/api/pois?' + params, { signal: controller.signal });
+      if (!response.ok) return;
+      const data = await response.json() as GeoJSON.FeatureCollection;
+      if (controller.signal.aborted) return;
+      poiDataRef.current = data;
+      (map.getSource('pois') as maplibregl.GeoJSONSource | undefined)?.setData(data);
+    } catch {
+      // POIs are supplementary; keep the ones already shown.
+    }
+  }
+
+  function applyLayerVisibility(map: MapLibreMap) {
+    const set = (layer: string, visible: boolean) => {
+      if (map.getLayer(layer)) map.setLayoutProperty(layer, 'visibility', visible ? 'visible' : 'none');
+    };
+    set('hiking-overlay', overlayVisibleRef.current);
+    for (const layer of ['poi-dot', 'poi-label', 'offline-poi', 'offline-poi-label']) set(layer, poisVisibleRef.current);
+    for (const layer of ['hiking-routes-line', 'hiking-routes-hit']) set(layer, routesVisibleRef.current);
+    for (const layer of ['official-routes-line', 'official-routes-hit']) set(layer, officialVisibleRef.current);
+  }
+
+  function addPoiLayers(map: MapLibreMap) {
+    if (offlineCountryRef.current || map.getSource('pois')) return;
+    map.addSource('pois', { type: 'geojson', data: poiDataRef.current });
+    map.addLayer({ id: 'poi-dot', type: 'circle', source: 'pois', minzoom: POI_ZOOM, paint: POI_PAINT });
+    map.addLayer({
+      id: 'poi-label', type: 'symbol', source: 'pois', minzoom: 14,
+      layout: { 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': 11, 'text-anchor': 'top', 'text-offset': [0, 0.7] },
+      paint: labelPaint('#4a4036'),
+    });
+  }
+
+  function featureAt(map: MapLibreMap, point: maplibregl.Point, layers: string[], radius: number) {
+    const present = layers.filter(layer => map.getLayer(layer));
+    if (present.length === 0) return undefined;
+    return map.queryRenderedFeatures([[point.x - radius, point.y - radius], [point.x + radius, point.y + radius]], { layers: present })[0];
+  }
+
+  function handleMapClick(event: maplibregl.MapMouseEvent) {
+    const map = event.target;
+    const poi = featureAt(map, event.point, POI_LAYERS, 8);
+    if (poi) {
+      const position = poi.geometry.type === 'Point' ? poi.geometry.coordinates as [number, number] : event.lngLat;
+      new maplibregl.Popup({ maxWidth: '260px' }).setLngLat(position).setDOMContent(poiPopupContent(poi.properties)).addTo(map);
+      return;
+    }
+    const route = featureAt(map, event.point, ROUTE_HIT_LAYERS, 2);
+    if (route) void selectRouteById(String(route.properties?.relation_id ?? route.id ?? ''));
+  }
+
   function addRouteLayers(map: MapLibreMap) {
+    if (!offlineCountryRef.current && !map.getSource('hiking-overlay')) {
+      map.addSource('hiking-overlay', {
+        type: 'raster', tiles: ['https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 18,
+        attribution: 'Túrajelzések: <a href="https://hiking.waymarkedtrails.org">Waymarked Trails</a> (CC BY-SA)',
+      });
+      map.addLayer({ id: 'hiking-overlay', type: 'raster', source: 'hiking-overlay' });
+    }
     if (!map.getSource('hiking-routes')) {
       map.addSource('hiking-routes', { type: 'geojson', data: routeDataRef.current });
     }
@@ -496,7 +599,7 @@ export default function App() {
       map.addLayer({
         id: 'hiking-routes-line', type: 'line', source: 'hiking-routes',
         filter: ['==', ['get', 'official'], false],
-        paint: { 'line-color': '#647b65', 'line-width': 2.5, 'line-opacity': 0.9 },
+        paint: { 'line-color': ROUTE_COLOR, 'line-width': 3, 'line-opacity': 0.9 },
       });
     }
     if (!map.getLayer('official-routes-line')) {
@@ -515,8 +618,13 @@ export default function App() {
         paint: { 'line-color': '#2878d0', 'line-width': 6, 'line-opacity': 1 },
       });
     }
-    map.setLayoutProperty('hiking-routes-line', 'visibility', routesVisibleRef.current ? 'visible' : 'none');
-    map.setLayoutProperty('official-routes-line', 'visibility', officialVisibleRef.current ? 'visible' : 'none');
+    // Wide invisible lines make thin routes tappable on phones.
+    for (const [id, official] of [['hiking-routes-hit', false], ['official-routes-hit', true]] as const) {
+      if (!map.getLayer(id)) map.addLayer({
+        id, type: 'line', source: 'hiking-routes', filter: ['==', ['get', 'official'], official],
+        paint: { 'line-width': 18, 'line-opacity': 0 },
+      });
+    }
   }
 
   useEffect(() => {
@@ -528,6 +636,7 @@ export default function App() {
       zoom: 6,
       minZoom: 3,
       style: onlineStyle,
+      attributionControl: { compact: true },
     });
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
@@ -535,27 +644,34 @@ export default function App() {
     map.on('style.load', () => {
       addRouteLayers(map);
       addTrackLayers(map);
-      map.off('click', 'hiking-routes-line', selectRouteAtClick);
-      map.off('click', 'official-routes-line', selectRouteAtClick);
-      map.on('click', 'hiking-routes-line', selectRouteAtClick);
-      map.on('click', 'official-routes-line', selectRouteAtClick);
+      addPoiLayers(map);
+      applyLayerVisibility(map);
       setMapReady(true);
+      setStatus(current => current === 'Térkép betöltése…' ? 'Nagyíts rá egy területre: az útvonalak automatikusan betöltődnek.' : current);
+    });
+    map.on('click', handleMapClick);
+    map.on('mousemove', event => {
+      const hit = featureAt(map, event.point, POI_LAYERS, 8) ?? featureAt(map, event.point, ROUTE_HIT_LAYERS, 2);
+      map.getCanvas().style.cursor = hit ? 'pointer' : '';
     });
     map.on('error', event => {
       if (!event.error) return;
       const message = event.error.message || '';
       // Raster basemap requests can fail intentionally while offline or in
       // GPS-recording tests. They must not overwrite application workflow status.
-      if (message.includes('tile.openstreetmap.org') || message.includes('AJAXError: Failed to fetch')) return;
+      if (message.includes('tile.openstreetmap.org') || message.includes('tile.waymarkedtrails.org') || message.includes('AJAXError: Failed to fetch')) return;
       setStatus('Térképhiba: ' + message);
     });
     map.on('moveend', () => {
       // GPS camera-follow movement must not trigger a fresh Overpass/chunk load on every fix.
       if (navigationWatchRef.current !== null && followLocationRef.current) return;
       scheduleRouteLoad();
+      schedulePoiLoad();
     });
     return () => {
       cancelRouteLoad();
+      if (poiDebounceRef.current !== null) clearTimeout(poiDebounceRef.current);
+      poiRequestRef.current?.abort();
       stopGpsWatch();
       stopNavigation();
       map.remove();
@@ -563,12 +679,6 @@ export default function App() {
       mapRef.current = null;
     };
   }, []);
-
-  async function selectRouteAtClick(event: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) {
-    const clicked = event.features?.[0];
-    if (!clicked) return;
-    await selectRouteById(String(clicked.properties?.relation_id ?? clicked.id ?? ''));
-  }
 
   async function selectRouteById(relationId: string) {
     const listed = routeDataRef.current.features.find(feature => String(feature.properties?.relation_id ?? feature.id ?? '') === relationId);
@@ -716,9 +826,9 @@ export default function App() {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-    if (map.getLayer('hiking-routes-line')) map.setLayoutProperty('hiking-routes-line', 'visibility', routesVisible ? 'visible' : 'none');
-    if (map.getLayer('official-routes-line')) map.setLayoutProperty('official-routes-line', 'visibility', officialVisible ? 'visible' : 'none');
-  }, [routesVisible, officialVisible, mapReady]);
+    applyLayerVisibility(map);
+    if (poisVisible) schedulePoiLoad();
+  }, [routesVisible, officialVisible, overlayVisible, poisVisible, mapReady]);
 
  
   useEffect(() => {
@@ -861,6 +971,32 @@ export default function App() {
     setInstalled(await listOfflinePackages());
   }
 
+  /** Stores every route chunk of a country, so routes work offline everywhere. */
+  async function downloadCountryRoutes(item: CountryPackage, signal: AbortSignal): Promise<number> {
+    if (!item.routes_indexed || !item.routes_sha256) return 0;
+    const response = await fetch(`/api/offline/countries/${item.code}/route-index`, { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const index = await saveRouteIndex(item.code, item.routes_sha256, await response.arrayBuffer());
+    let done = 0;
+    let missing = 0;
+    await mapWithConcurrency(index.chunks, 3, async chunk => {
+      try {
+        if (!await getCachedRouteChunk(item.code, chunk.id, chunk.sha256)) {
+          const chunkResponse = await fetch(`/api/offline/countries/${item.code}/route-chunks/${encodeURIComponent(chunk.id)}?index_sha256=${item.routes_sha256}`, { signal, cache: 'no-store' });
+          if (!chunkResponse.ok) throw new Error('HTTP ' + chunkResponse.status);
+          await saveRouteChunk(item.code, chunk.id, chunk.sha256, await chunkResponse.arrayBuffer());
+          if (!await getCachedRouteChunk(item.code, chunk.id, chunk.sha256)) missing += 1;
+        }
+      } catch (error) {
+        if (signal.aborted) throw error;
+        missing += 1;
+      }
+      done += 1;
+      setStatus(`Offline túraútvonalak letöltése: ${done}/${index.chunks.length}`);
+    });
+    return missing;
+  }
+
   async function startDownload(item: CountryPackage) {
     const previous = installed.find(local => local.code === item.code);
     if (previous?.completed && !window.confirm('A frissítés a telepített térkép helyére kerül; a letöltés végéig ez az ország offline nem használható. Folytatod?')) return;
@@ -888,8 +1024,12 @@ export default function App() {
         (received, total) => setDownloads(current => ({ ...current, [item.code]: { received, total, active: true } })),
         controller.signal,
       );
+      const missing = await downloadCountryRoutes(item, controller.signal).catch(error => {
+        if (controller.signal.aborted) throw error;
+        return -1;
+      });
       await refreshInstalled();
-      setStatus(`${countryNames.of(item.code.toUpperCase()) ?? item.name} offline térképe elérhető.`);
+      setStatus(missing !== 0 ? 'A térkép elérhető, de a túraútvonalak letöltése hiányos; a hiányzók online megnyitáskor pótlódnak.' : `${countryNames.of(item.code.toUpperCase()) ?? item.name} offline térképe és útvonalai elérhetők.`);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         setStatus('Letöltés megszakítva. A már letöltött részek megmaradtak.');
@@ -917,13 +1057,17 @@ export default function App() {
       cancelRouteLoad();
       routeDataRef.current = { type: 'FeatureCollection', features: [] };
       const archiveUrl = new URL(`/offline-packages/${code}.pmtiles`, window.location.origin).toString();
-      const archive = new PMTiles(archiveUrl);
+      const meta = (await listOfflinePackages()).find(item => item.code === code && item.completed);
+      if (!meta) throw new Error('a csomag nincs letöltve');
+      const archive = new PMTiles(new InstalledPackageSource(archiveUrl, meta));
       pmtilesProtocol.add(archive);
       const header = await archive.getHeader();
       const routeMessage = 'Az útvonalak nézetenként, igény szerint töltődnek be; a korábban megnyitott területek offline gyorsítótárból is elérhetők.';
-      map.setStyle(offlineStyle(archiveUrl));
-      map.once('style.load', () => map.flyTo({ center: [header.centerLon, header.centerLat], zoom: Math.max(5, Math.min(9, header.maxZoom - 3)) }));
+      const metadata = await archive.getMetadata().catch(() => null) as { vector_layers?: { id: string }[] } | null;
+      const isProtomaps = metadata?.vector_layers?.some(layer => layer.id === 'roads') ?? false;
       offlineCountryRef.current = code;
+      map.setStyle(isProtomaps ? protomapsStyle(archiveUrl) : offlineStyle(archiveUrl), { diff: false });
+      map.once('style.load', () => map.flyTo({ center: [header.centerLon, header.centerLat], zoom: Math.max(5, Math.min(9, header.maxZoom - 3)) }));
       setOfflineCountry(code);
       localStorage.setItem(OFFLINE_COUNTRY_KEY, code);
       setPanel(null);
@@ -942,7 +1086,7 @@ export default function App() {
     offlineCountryRef.current = null;
     localStorage.removeItem(OFFLINE_COUNTRY_KEY);
     setOfflineCountry(null);
-    map.setStyle(onlineStyle);
+    map.setStyle(onlineStyle, { diff: false });
     if (routeLoadEnabledRef.current) {
       map.once('style.load', () => scheduleRouteLoad(120));
     }
@@ -1182,9 +1326,9 @@ export default function App() {
       <a className="brand" href="/" aria-label="Túratérkép főoldal"><span className="brand-mark">⌁</span><span>TÚRATÉRKÉP<small>EURÓPAI ÚTVONALTERVEZŐ</small></span></a>
       <div className="header-actions">
         <button className="icon-button" onClick={() => setPanel(panel === 'layers' ? null : 'layers')} aria-label="Rétegek">☷</button>
-        <button className="track-button" onClick={() => { setPanel(panel === 'track' ? null : 'track'); void reloadSavedTracks(); }}>● <span>Túra rögzítése</span></button>
-        <button className="track-button" onClick={() => setPanel(panel === 'navigation' ? null : 'navigation')}>➤ <span>Navigáció</span></button>
-        <button className="offline-button" onClick={() => setPanel(panel === 'offline' ? null : 'offline')}>↓ <span>Offline térképek</span></button>
+        <button className="track-button" aria-label="Túra rögzítése" title="Túra rögzítése" onClick={() => { setPanel(panel === 'track' ? null : 'track'); void reloadSavedTracks(); }}>● <span>Túra rögzítése</span></button>
+        <button className="track-button" aria-label="Navigáció" title="Navigáció" onClick={() => setPanel(panel === 'navigation' ? null : 'navigation')}>➤ <span>Navigáció</span></button>
+        <button className="offline-button" aria-label="Offline térképek" title="Offline térképek" onClick={() => setPanel(panel === 'offline' ? null : 'offline')}>↓ <span>Offline térképek</span></button>
       </div>
     </header>
     <section className="map-wrap"><div ref={mapNode} className="map" />
@@ -1198,6 +1342,7 @@ export default function App() {
         </div>}
       </form>
       <button className="locate" title="Saját pozíció" aria-label="Saját pozíció" onClick={() => navigator.geolocation?.getCurrentPosition(p => { livePositionRef.current = { longitude: p.coords.longitude, latitude: p.coords.latitude, timestamp: p.timestamp, altitude: p.coords.altitude, accuracy: p.coords.accuracy }; refreshTrackMap(); mapRef.current?.flyTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 14 }); }, () => setStatus('A helymeghatározás nem engedélyezett.'))}>◎</button>
+      <InstallPrompt />
       {offlineCountry && <button className="online-map-button" onClick={restoreOnlineMap}>Vissza az online térképhez</button>}
       {panel && <aside className="side-panel"><div className="panel-heading"><strong>{panel === 'layers' ? 'Térképrétegek' : panel === 'track' ? 'Túra rögzítése' : panel === 'navigation' ? 'Útvonal-navigáció' : 'Offline térképek'}</strong><button onClick={() => setPanel(null)}>×</button></div>
         {panel === 'navigation' ? <div className="panel-content">
@@ -1249,8 +1394,10 @@ export default function App() {
         </div> : panel === 'layers' ? <div className="panel-content">
           <label className="toggle-row"><span><b>Egyéb OSM túraútvonalak</b><small>Nem hitelesített route=hiking relációk</small></span><input type="checkbox" checked={routesVisible} onChange={e => setRoutesVisible(e.target.checked)} /></label>
           <label className="toggle-row"><span><b>Hivatalos útvonalak</b><small>Forrással igazolt útvonalak</small></span><input type="checkbox" checked={officialVisible} onChange={e => setOfficialVisible(e.target.checked)} /></label>
+          <label className="toggle-row"><span><b>Turistajelzések</b><small>Waymarked Trails réteg (online)</small></span><input type="checkbox" checked={overlayVisible} onChange={e => setOverlayVisible(e.target.checked)} /></label>
+          <label className="toggle-row"><span><b>Érdekes pontok</b><small>Források, csúcsok, szállások… közelre nagyítva</small></span><input type="checkbox" checked={poisVisible} onChange={e => setPoisVisible(e.target.checked)} /></label>
           <button className="primary-button" onClick={() => loadRoutes()} disabled={!mapReady}>Útvonalak betöltése ezen a területen</button>
-          <p className="note">A hivatalos réteg csak a backend hitelesített útvonal-nyilvántartásában szereplő OSM-relációkat emeli ki. A nyilvántartás kezdetben üres.</p>
+          <p className="note">A hivatalos réteg csak a backend hitelesített útvonal-nyilvántartásában szereplő OSM-relációkat emeli ki. A nyilvántartás kezdetben üres. Az útvonalak nagyításkor automatikusan betöltődnek; egy útvonalra vagy pontra koppintva megnyílnak a részletei.</p>
         </div> : <div className="panel-content">
           <div className="offline-icon">⇩</div><b>Letöltött országcsomagok</b>
           {installed.length === 0 && <p>Még nincs offline térképed.</p>}

@@ -1,5 +1,5 @@
-const CACHE = 'turaterkep-shell-v3';
-const SHELL = ['/manifest.webmanifest', '/icons/icon.svg'];
+const CACHE = 'turaterkep-shell-v4';
+const SHELL = ['/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png'];
 const DB_NAME = 'turaterkep-offline';
 const DB_VERSION = 5;
 

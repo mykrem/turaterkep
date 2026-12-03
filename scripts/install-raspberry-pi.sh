@@ -19,6 +19,7 @@ Futtatás:
 Opcionális környezeti változók:
   TURATERKEP_INSTALL_DIR=/opt/turaterkep
   TURATERKEP_BRANCH=main
+  TURATERKEP_COUNTRIES="hu sk"  (offline országcsomagok elkészítése)
 
 A telepítő Debian 12+ ARM64 rendszert vár. Szükség esetén telepíti a Docker Engine-t
 és a Compose plugint, letölti az alkalmazást, megőrzi a meglévő .env/data/backups
@@ -91,6 +92,9 @@ else
   printf '\nTURATERKEP_VERSION=%s\n' "$APP_VERSION" >> .env
 fi
 
+# The former single-server default would disable the built-in fallback list.
+sed -i 's#^OVERPASS_URL=https://overpass-api.de/api/interpreter$#OVERPASS_URL=#' .env
+
 echo "[4/5] Compose konfiguráció ellenőrzése"
 docker compose config --quiet
 
@@ -119,6 +123,16 @@ PORT="${PORT:-8080}"
 for attempt in $(seq 1 30); do
   if curl --fail --silent --max-time 3 "http://127.0.0.1:$PORT/" >/dev/null &&
     curl --fail --silent --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null; then
+    for country in ${TURATERKEP_COUNTRIES:-}; do
+      package="data/packages/${country,,}"
+      if [[ ! -s "$package.pmtiles.sha256" ]]; then
+        bash scripts/install-offline-country.sh "$country" || echo "FIGYELEM: a(z) ${country^^} offline csomagja nem teljes." >&2
+      elif [[ ! -s "$package.routes.index.json.sha256" ]]; then
+        bash scripts/build-country-routes.sh "$country" "$country" || echo "FIGYELEM: a(z) ${country^^} útvonalcsomagja nem készült el." >&2
+      else
+        echo "A(z) ${country^^} offline csomagja már megvan."
+      fi
+    done
     echo "A Túratérkép telepítése sikeres: http://<Raspberry-Pi-IP>:$PORT/"
     echo "Az alkalmazás frontendje és API-ja kizárólag Docker-konténerekben fut."
     exit 0

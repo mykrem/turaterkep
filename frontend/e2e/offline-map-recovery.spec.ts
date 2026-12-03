@@ -141,6 +141,7 @@ test('offline country map recovers from a stale route index and loads the new ch
     });
   });
 
+  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
   await page.goto('/');
   await page.evaluate(async ({ archiveBytes, archiveDigest }) => {
     await new Promise<void>((resolve, reject) => {
@@ -168,7 +169,7 @@ test('offline country map recovers from a stale route index and loads the new ch
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['packages', 'chunks'], 'readwrite');
       tx.objectStore('packages').put({
-        code: 'hu', sizeBytes: archiveBytes.byteLength, sha256: archiveDigest,
+        code: 'hu', sizeBytes: archiveBytes.length, sha256: archiveDigest,
         chunkSize: 4 * 1024 * 1024, totalChunks: 1, downloadedChunks: [0],
         completed: true, updatedAt: Date.now(),
       });

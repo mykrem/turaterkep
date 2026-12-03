@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 import json
+import math
 import os
 from collections import OrderedDict
 import re
@@ -23,7 +24,15 @@ APP_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data"))
 PACKAGE_DIR = DATA_DIR / "packages"
 REGISTRY_FILE = APP_DIR / "data" / "official_routes.json"
-OVERPASS_URL = os.getenv("OVERPASS_URL", "https://overpass-api.de/api/interpreter")
+DEFAULT_OVERPASS_URLS = (
+    "https://overpass-api.de/api/interpreter,"
+    "https://overpass.private.coffee/api/interpreter,"
+    "https://overpass.kumi.systems/api/interpreter"
+)
+# Comma-separated, tried in order.
+OVERPASS_URLS = [
+    url.strip() for url in (os.getenv("OVERPASS_URL") or DEFAULT_OVERPASS_URLS).split(",") if url.strip()
+]
 CACHE_TTL = int(os.getenv("ROUTE_CACHE_TTL", "900"))
 CACHE_MAX_ENTRIES = max(1, int(os.getenv("ROUTE_CACHE_MAX_ENTRIES", "256")))
 OVERPASS_MAX_CONCURRENT_REQUESTS = max(1, int(os.getenv("OVERPASS_MAX_CONCURRENT_REQUESTS", "4")))
@@ -103,33 +112,84 @@ def _retry_delay(retry_after: str | None, attempt: int) -> float:
 
 
 async def _fetch_overpass(query: str, user_agent: str) -> dict[str, Any]:
-    """Fetch Overpass JSON with bounded transient-error retries under one shared slot."""
+    """Fetch Overpass JSON, falling back to the next configured server on failure."""
     async with _overpass_semaphore:
-        for attempt in range(OVERPASS_MAX_RETRIES + 1):
+        for position, url in enumerate(OVERPASS_URLS):
             try:
-                async with httpx.AsyncClient(
-                    timeout=45.0,
-                    headers={"User-Agent": user_agent},
-                ) as client:
-                    response = await client.post(OVERPASS_URL, data={"data": query})
-                if response.status_code in OVERPASS_RETRYABLE_STATUS_CODES and attempt < OVERPASS_MAX_RETRIES:
-                    await asyncio.sleep(_retry_delay(response.headers.get("Retry-After"), attempt))
-                    continue
-                response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, dict):
-                    raise ValueError("Unexpected Overpass response")
-                # Overpass reports timeouts/out-of-memory with HTTP 200 and a
-                # remark; the elements are then silently truncated.
-                remark = payload.get("remark")
-                if isinstance(remark, str) and "error" in remark.lower():
-                    raise ValueError(f"Incomplete Overpass response: {remark}")
-                return payload
-            except httpx.TransportError:
-                if attempt >= OVERPASS_MAX_RETRIES:
+                return await _fetch_overpass_from(url, query, user_agent)
+            except (httpx.HTTPError, ValueError):
+                if position == len(OVERPASS_URLS) - 1:
                     raise
-                await asyncio.sleep(_retry_delay(None, attempt))
+    raise RuntimeError("No Overpass server is configured")
+
+
+async def _fetch_overpass_from(url: str, query: str, user_agent: str) -> dict[str, Any]:
+    for attempt in range(OVERPASS_MAX_RETRIES + 1):
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(45.0, connect=6.0),
+                headers={"User-Agent": user_agent},
+            ) as client:
+                response = await client.post(url, data={"data": query})
+            if response.status_code in OVERPASS_RETRYABLE_STATUS_CODES and attempt < OVERPASS_MAX_RETRIES:
+                await asyncio.sleep(_retry_delay(response.headers.get("Retry-After"), attempt))
+                continue
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("Unexpected Overpass response")
+            # Overpass reports timeouts/out-of-memory with HTTP 200 and a
+            # remark; the elements are then silently truncated.
+            remark = payload.get("remark")
+            if isinstance(remark, str) and "error" in remark.lower():
+                raise ValueError(f"Incomplete Overpass response: {remark}")
+            return payload
+        except httpx.TransportError:
+            if attempt >= OVERPASS_MAX_RETRIES:
+                raise
+            await asyncio.sleep(_retry_delay(None, attempt))
     raise RuntimeError("Overpass retry loop ended unexpectedly")
+
+
+def _local_country_codes() -> list[str]:
+    if not PACKAGE_DIR.is_dir():
+        return []
+    return [
+        path.name[:2] for path in sorted(PACKAGE_DIR.glob("*.routes.index.json"))
+        if re.fullmatch(r"[a-z]{2}\.routes\.index\.json", path.name)
+    ]
+
+
+def _local_routes(south: float, west: float, north: float, east: float) -> dict[str, Any] | None:
+    """Viewport routes from installed country packages; None if they hold none."""
+    features: dict[str, dict[str, Any]] = {}
+    with _package_read_lock():
+        for code in _local_country_codes():
+            try:
+                collection = _load_indexed_route_chunks(code, south, west, north, east)
+            except (FileNotFoundError, HTTPException):
+                continue
+            for feature in collection["features"]:
+                features[str(feature.get("id"))] = feature
+    return {"type": "FeatureCollection", "features": list(features.values())} if features else None
+
+
+def _local_full_route(relation_id: int) -> dict[str, Any] | None:
+    with _package_read_lock():
+        for code in _local_country_codes():
+            try:
+                index, _ = _read_country_route_index(code)
+                directory = PACKAGE_DIR / index.get("directory", f"{code}.routes.d")
+                for chunk in index["chunks"]:
+                    raw = (directory / chunk["file"]).read_bytes()
+                    if hashlib.sha256(raw).hexdigest() != chunk["sha256"].lower():
+                        continue
+                    for feature in json.loads(raw)["features"]:
+                        if str(feature.get("id")) == str(relation_id):
+                            return {"type": "FeatureCollection", "features": [feature]}
+            except (HTTPException, OSError, ValueError, KeyError, TypeError):
+                continue
+    return None
 
 
 def official_registry() -> dict[str, dict[str, Any]]:
@@ -203,6 +263,10 @@ async def routes(
     cached = _get_cached_routes(key, now)
     if cached is not None:
         return cached
+    local = await asyncio.to_thread(_local_routes, south, west, north, east)
+    if local is not None:
+        _store_cached_routes(key, local, now)
+        return local
     query = f'[out:json][timeout:35];relation["route"="hiking"]({south},{west},{north},{east});out geom;'
     try:
         payload = await _fetch_overpass(query, "TuraTerkep/0.2 (self-hosted hiking map)")
@@ -223,6 +287,10 @@ async def full_route(relation_id: int) -> dict[str, Any]:
     cached = _get_cached_routes(key, now)
     if cached is not None:
         return cached
+    local = await asyncio.to_thread(_local_full_route, relation_id)
+    if local is not None:
+        _store_cached_routes(key, local, now)
+        return local
     query = f'[out:json][timeout:35];relation({relation_id})["route"="hiking"];out geom;'
     try:
         payload = await _fetch_overpass(query, "TuraTerkep/0.5 (self-hosted hiking map)")
@@ -284,6 +352,80 @@ async def search_places(q: str = Query(..., min_length=2, max_length=120)) -> di
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise HTTPException(502, "Place search provider unavailable") from exc
     result = {"results": results}
+    _store_cached_routes(key, result, now)
+    return result
+
+
+POI_GRID = 0.05
+POI_MAX_SPAN = 0.8
+POI_TAGS = {
+    "natural": "peak|spring|cave_entrance|saddle",
+    "tourism": "viewpoint|alpine_hut|wilderness_hut|camp_site|picnic_site|attraction|museum|information|guest_house|hotel",
+    "amenity": "drinking_water|shelter|parking|restaurant|cafe|pub|toilets",
+    "historic": "castle|ruins|monument|memorial|archaeological_site",
+    "highway": "bus_stop",
+    "railway": "station|halt",
+    "man_made": "tower|observation_tower",
+}
+POI_DETAILS = ("ele", "opening_hours", "description", "website", "phone", "operator")
+
+
+def poi_geojson(osm: dict[str, Any]) -> dict[str, Any]:
+    features: list[dict[str, Any]] = []
+    for element in osm.get("elements", []):
+        tags = element.get("tags") or {}
+        point = element if "lat" in element else element.get("center") or {}
+        kind = next((tags[key] for key, values in POI_TAGS.items() if tags.get(key) in values.split("|")), None)
+        if kind is None or "lat" not in point or "lon" not in point:
+            continue
+        properties = {
+            "kind": kind,
+            "name": tags.get("name", ""),
+            "osm_type": element.get("type"),
+            "osm_id": element.get("id"),
+        }
+        properties.update({key: tags[key] for key in POI_DETAILS if tags.get(key)})
+        features.append({
+            "type": "Feature",
+            "properties": properties,
+            "geometry": {"type": "Point", "coordinates": [point["lon"], point["lat"]]},
+        })
+    return {"type": "FeatureCollection", "features": features}
+
+
+@app.get("/api/pois")
+async def pois(
+    south: float = Query(..., ge=-85, le=85),
+    west: float = Query(..., ge=-180, le=180),
+    north: float = Query(..., ge=-85, le=85),
+    east: float = Query(..., ge=-180, le=180),
+) -> dict[str, Any]:
+    if south >= north or west >= east:
+        raise HTTPException(422, "Invalid POI viewport bounds")
+    if north - south > POI_MAX_SPAN or east - west > POI_MAX_SPAN:
+        raise HTTPException(413, "Area too large. Zoom in before loading points of interest.")
+    # Snap outward to a grid so that small map movements reuse the cache.
+    box = ",".join(
+        f"{value * POI_GRID:.2f}"
+        for value in (
+            math.floor(south / POI_GRID), math.floor(west / POI_GRID),
+            math.ceil(north / POI_GRID), math.ceil(east / POI_GRID),
+        )
+    )
+    key = f"pois:{box}"
+    now = time.monotonic()
+    cached = _get_cached_routes(key, now)
+    if cached is not None:
+        return cached
+    selectors = "".join(f'nwr["{tag}"~"^({values})$"]({box});' for tag, values in POI_TAGS.items())
+    try:
+        payload = await _fetch_overpass(
+            f"[out:json][timeout:25];({selectors});out center tags 3000;",
+            "TuraTerkep/0.2 (self-hosted hiking map)",
+        )
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "POI data provider unavailable") from exc
+    result = poi_geojson(payload)
     _store_cached_routes(key, result, now)
     return result
 

@@ -43,7 +43,7 @@ services:
       MAX_BBOX_AREA: ${MAX_BBOX_AREA:-25}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
       GEOCODER_URL: ${GEOCODER_URL:-https://nominatim.openstreetmap.org/search}
-      OVERPASS_URL: ${OVERPASS_URL:-https://overpass-api.de/api/interpreter}
+      OVERPASS_URL: ${OVERPASS_URL:-}
     volumes:
       - ./data:/data
     expose:

@@ -365,3 +365,82 @@ def test_truncated_overpass_response_is_rejected_and_not_cached(monkeypatch):
     response = TestClient(main.app).get("/api/routes?south=47&west=19&north=47.1&east=19.1")
     assert response.status_code == 502
     assert not main._cache
+
+
+def test_pois_are_snapped_filtered_and_cached(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    queries = []
+
+    async def fake_overpass(query, user_agent):
+        queries.append(query)
+        return {"elements": [
+            {"type": "node", "id": 1, "lat": 47.1, "lon": 19.1, "tags": {"natural": "peak", "name": "Csúcs", "ele": "939"}},
+            {"type": "way", "id": 2, "center": {"lat": 47.1, "lon": 19.1}, "tags": {"amenity": "pub"}},
+            {"type": "node", "id": 3, "lat": 47.1, "lon": 19.1, "tags": {"shop": "kiosk"}},
+        ]}
+
+    monkeypatch.setattr(main, "_fetch_overpass", fake_overpass)
+    main._cache.clear()
+    client = TestClient(main.app)
+    first = client.get("/api/pois?south=47.11&west=19.11&north=47.14&east=19.14").json()
+    second = client.get("/api/pois?south=47.12&west=19.12&north=47.13&east=19.13").json()
+    assert [f["properties"]["kind"] for f in first["features"]] == ["peak", "pub"]
+    assert first["features"][0]["properties"]["ele"] == "939"
+    assert first == second and len(queries) == 1
+    assert "(47.10,19.10,47.15,19.15)" in queries[0]
+    assert client.get("/api/pois?south=47&west=19&north=48.5&east=19.5").status_code == 413
+    main._cache.clear()
+
+
+def test_overpass_falls_back_to_next_server(monkeypatch):
+    import asyncio
+    import httpx
+    from app import main
+
+    seen = []
+
+    async def fake_from(url, query, user_agent):
+        seen.append(url)
+        if url == "a":
+            raise httpx.ConnectError("down")
+        return {"elements": []}
+
+    monkeypatch.setattr(main, "OVERPASS_URLS", ["a", "b"])
+    monkeypatch.setattr(main, "_fetch_overpass_from", fake_from)
+    assert asyncio.run(main._fetch_overpass("q", "ua")) == {"elements": []}
+    assert seen == ["a", "b"]
+
+
+def test_installed_country_package_is_preferred_over_overpass(monkeypatch, tmp_path):
+    import hashlib
+    import json
+    from fastapi.testclient import TestClient
+    from app import main
+
+    directory = tmp_path / "hu.routes.20260101T000000Z.d"
+    directory.mkdir()
+    feature = {"type": "Feature", "id": "7", "properties": {"relation_id": 7, "name": "Helyi"},
+               "geometry": {"type": "MultiLineString", "coordinates": [[[19.1, 47.1], [19.9, 47.9]]]}}
+    raw = json.dumps({"type": "FeatureCollection", "features": [feature]}).encode()
+    (directory / "g.geojson").write_bytes(raw)
+    index = json.dumps({
+        "format": "tura-route-grid-v1", "directory": directory.name,
+        "chunks": [{"id": "19:47", "file": "g.geojson", "west": 19, "south": 47, "east": 20, "north": 48,
+                    "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}],
+    }).encode()
+    (tmp_path / "hu.routes.index.json").write_bytes(index)
+    (tmp_path / "hu.routes.index.json.sha256").write_text(hashlib.sha256(index).hexdigest() + "  hu.routes.index.json\n")
+
+    async def no_network(query, user_agent):
+        raise AssertionError("Overpass must not be called")
+
+    monkeypatch.setattr(main, "PACKAGE_DIR", tmp_path)
+    monkeypatch.setattr(main, "_fetch_overpass", no_network)
+    main._cache.clear()
+    client = TestClient(main.app)
+    view = client.get("/api/routes?south=47.4&west=19.4&north=47.6&east=19.6").json()
+    assert view["features"][0]["geometry"]["coordinates"] == [[[19.4, 47.4], [19.6, 47.6]]]
+    assert client.get("/api/routes/7").json()["features"][0]["geometry"] == feature["geometry"]
+    main._cache.clear()

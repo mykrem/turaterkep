@@ -217,3 +217,14 @@ The check validates the version/changelog match, required container/deployment f
 ## Place search
 
 The search box queries hiking routes already loaded on the map and, when the form is submitted, places through `GET /api/search`. The backend forwards explicit searches to a Nominatim-compatible geocoder (`GEOCODER_URL`), at most one request per 1.1 seconds, and caches results. There is deliberately no autocomplete, as the public Nominatim usage policy forbids it. Place search needs a network connection.
+
+
+## Offline country packages on the Raspberry Pi
+
+```sh
+cd /opt/turaterkep && sudo bash scripts/install-offline-country.sh hu
+```
+
+This cuts the country out of the Protomaps daily build (about 480 MB for Hungary) and builds its hiking routes from the Geofabrik OSM extract, falling back to Overpass. No Planetiler run is needed. The installer does the same when `TURATERKEP_COUNTRIES="hu"` is set. Downloading a country in the app stores its map and all hiking routes.
+
+Installing the app (PWA), GPS and offline start require opening it over HTTPS; browsers disable these on plain `http://` addresses.

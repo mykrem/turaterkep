@@ -79,9 +79,9 @@ const MAX_ROUTE_CACHE_ENTRIES = 40;
 const MAX_ROUTE_CACHE_BYTES = 32 * 1024 * 1024;
 const MAX_SINGLE_ROUTE_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_ROUTE_INDEX_BYTES = 5 * 1024 * 1024;
-const MAX_ROUTE_CHUNK_ENTRIES = 120;
-const MAX_ROUTE_CHUNK_BYTES = 80 * 1024 * 1024;
-const MAX_SINGLE_ROUTE_CHUNK_BYTES = 12 * 1024 * 1024;
+const MAX_ROUTE_CHUNK_ENTRIES = 2000;
+const MAX_ROUTE_CHUNK_BYTES = 600 * 1024 * 1024;
+const MAX_SINGLE_ROUTE_CHUNK_BYTES = 64 * 1024 * 1024;
 const countryDownloadFallbackLocks = new Map<string, Promise<void>>();
 
 async function withCountryDownloadLock<T>(code: string, action: () => Promise<T>): Promise<T> {
@@ -641,4 +641,18 @@ export async function deleteOfflinePackage(code: string): Promise<void> {
     tx.oncomplete = () => { db.close(); resolve(); };
     tx.onerror = () => { db.close(); reject(tx.error); };
   });
+}
+
+
+/** Reads a byte range of an installed package directly from IndexedDB. */
+export async function readPackageRange(meta: OfflinePackageMeta, start: number, length: number): Promise<ArrayBuffer> {
+  const end = Math.min(start + length, meta.sizeBytes);
+  const parts: Blob[] = [];
+  for (let index = Math.floor(start / meta.chunkSize); index * meta.chunkSize < end; index += 1) {
+    const chunk = await readChunk(meta.code, index);
+    if (!chunk) throw new Error('Az offline térkép egy része hiányzik; töltsd le újra.');
+    const chunkStart = index * meta.chunkSize;
+    parts.push(chunk.slice(Math.max(0, start - chunkStart), Math.min(chunk.size, end - chunkStart)));
+  }
+  return new Blob(parts).arrayBuffer();
 }
