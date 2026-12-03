@@ -74,3 +74,7 @@ For the one-line installer to work without a registry login, both GitHub Contain
 ## Operational limitations
 
 This repository does not yet include user accounts or an authenticated administration interface. Raspberry Pi performance and real-device GPS/offline behavior must be validated on the target hardware before production use.
+
+## HTTPS on your own domain
+
+PWA installation, GPS and offline start need HTTPS. In the Cloudflare dashboard create a tunnel, add a public hostname with service `http://turaterkep:80`, then run `sudo bash scripts/setup-https-tunnel.sh <domain>` on the Pi and paste the tunnel token. No router port needs to be opened. The site becomes publicly reachable; it has no login. The token is stored only in `.env`, and updates keep the tunnel enabled.

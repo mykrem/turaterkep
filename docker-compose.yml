@@ -54,3 +54,17 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  # HTTPS on your own domain; enabled by scripts/setup-https-tunnel.sh.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: turaterkep-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
