@@ -83,6 +83,8 @@ fi
 # Keep the application's image version aligned with the downloaded source while
 # preserving every other user setting in the existing .env file.
 APP_VERSION="$(tr -d '[:space:]' < VERSION)"
+# Published image tags carry the release tag's "v" prefix.
+APP_VERSION="v$APP_VERSION"
 if grep -q '^TURATERKEP_VERSION=' .env; then
   sed -i "s/^TURATERKEP_VERSION=.*/TURATERKEP_VERSION=$APP_VERSION/" .env
 else
@@ -94,7 +96,10 @@ docker compose config --quiet
 
 # Prefer the published multi-architecture images. If this version has not been
 # published yet (or the registry is unavailable), build locally as a safe fallback.
-PREFER_PREBUILT="${TURATERKEP_PREFER_PREBUILT:-true}"
+# Release images do not contain the code of other branches, so build those.
+DEFAULT_PREBUILT=true
+if [[ "$BRANCH" != "main" ]]; then DEFAULT_PREBUILT=false; fi
+PREFER_PREBUILT="${TURATERKEP_PREFER_PREBUILT:-$DEFAULT_PREBUILT}"
 if [[ "$PREFER_PREBUILT" == "true" ]] && docker compose pull; then
   echo "Előre buildelt Docker image-ek letöltve; helyi build nem szükséges."
   docker compose up -d --no-build --remove-orphans
@@ -112,7 +117,8 @@ docker compose ps
 PORT="$(sed -n 's/^TURATERKEP_PORT=//p' .env | tail -n 1)"
 PORT="${PORT:-8080}"
 for attempt in $(seq 1 30); do
-  if curl --fail --silent --max-time 3 "http://127.0.0.1:$PORT/" >/dev/null; then
+  if curl --fail --silent --max-time 3 "http://127.0.0.1:$PORT/" >/dev/null &&
+    curl --fail --silent --max-time 3 "http://127.0.0.1:$PORT/health" >/dev/null; then
     echo "A Túratérkép telepítése sikeres: http://<Raspberry-Pi-IP>:$PORT/"
     echo "Az alkalmazás frontendje és API-ja kizárólag Docker-konténerekben fut."
     exit 0
@@ -120,7 +126,7 @@ for attempt in $(seq 1 30); do
   sleep 2
 done
 
-echo "A konténerek elindultak, de a frontend HTTP ellenőrzése nem sikerült." >&2
+echo "A konténerek elindultak, de a frontend vagy az API HTTP-ellenőrzése nem sikerült." >&2
 docker compose ps >&2
 docker compose logs --tail=80 >&2
 exit 1

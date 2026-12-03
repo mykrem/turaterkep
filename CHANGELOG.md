@@ -22,4 +22,5 @@ First installable-alpha preparation milestone.
 - Truncated Overpass responses are rejected instead of being cached or published.
 - Package builders hold the package lock only while publishing, so the API is not blocked during generation.
 - Offline route packages carry the curated official-route flags.
+- Installer uses the published image tag format, builds non-main branches locally and checks the API before reporting success.
 - Raspberry Pi ARM64 deployment and real-device validation are still required before a stable release.
