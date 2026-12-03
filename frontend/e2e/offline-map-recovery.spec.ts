@@ -141,7 +141,7 @@ test('offline country map recovers from a stale route index and loads the new ch
     });
   });
 
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.goto('/');
   await page.evaluate(async ({ archiveBytes, archiveDigest }) => {
     await new Promise<void>((resolve, reject) => {

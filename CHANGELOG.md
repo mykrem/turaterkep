@@ -28,4 +28,5 @@ First installable-alpha preparation milestone.
 - PNG and maskable icons, install offer and a clear HTTPS notice.
 - `install-offline-country.sh` builds country maps on the Pi; downloads include every hiking route.
 - Routes come from installed country packages first; Overpass servers have fallbacks.
+- Outdoor redesign: hillshaded vector basemap (OpenFreeMap, Mapterhorn), muted route lines below labels, mobile tab bar and bottom sheets.
 - Raspberry Pi ARM64 deployment and real-device validation are still required before a stable release.

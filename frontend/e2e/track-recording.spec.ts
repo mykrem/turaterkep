@@ -32,7 +32,7 @@ test('records GPS points offline, recovers a paused track and exports GPX', asyn
   });
   await page.route('https://tile.openstreetmap.org/**', route => route.abort());
 
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.goto('/');
   await page.getByRole('button', { name: /Túra rögzítése/ }).click();
   await context.setOffline(true);

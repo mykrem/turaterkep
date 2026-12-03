@@ -154,7 +154,7 @@ test('main map loads hiking routes through the API and exposes layer controls', 
     }),
   }));
 
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.goto('/');
   await page.getByRole('button', { name: 'Rétegek' }).click();
   const loadRoutes = page.getByRole('button', { name: 'Útvonalak betöltése ezen a területen' });
@@ -189,7 +189,7 @@ test('offline panel lists server packages and blocks packages without checksums'
     }),
   }));
 
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.goto('/');
   await page.getByRole('button', { name: /Offline térképek/ }).click();
   const packageRow = page.locator('.package-row').filter({ hasText: 'HU' });

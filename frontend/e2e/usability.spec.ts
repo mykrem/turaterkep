@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-const noTiles = (page: Page) => page.route('https://tile.openstreetmap.org/**', route => route.abort());
+const noTiles = (page: Page) => page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
 
 test('place search lists results, moves the map and reports outages', async ({ page }) => {
   await noTiles(page);
@@ -14,7 +14,7 @@ test('place search lists results, moves the map and reports outages', async ({ p
     routeRequests.push(new URL(route.request().url()));
     return route.fulfill({ json: { type: 'FeatureCollection', features: [] } });
   });
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.goto('/');
   await page.getByRole('button', { name: 'Rétegek' }).click();
   await page.getByRole('button', { name: 'Útvonalak betöltése ezen a területen' }).click();
@@ -52,7 +52,7 @@ test('recording survives a temporary GPS signal loss', async ({ page }) => {
       __timeout: () => failure({ code: 3, message: '', PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 }),
     });
   });
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.goto('/');
   await page.getByRole('button', { name: /Túra rögzítése/ }).click();
   await page.getByRole('button', { name: 'Túra rögzítésének indítása' }).click();
@@ -86,7 +86,7 @@ test('an outdated installed package is offered as an update', async ({ page }) =
     });
     db.close();
   });
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.goto('/');
   await page.getByRole('button', { name: /Offline térképek/ }).click();
   await expect(page.getByRole('button', { name: 'Frissítés' })).toBeEnabled();
@@ -94,7 +94,7 @@ test('an outdated installed package is offered as an update', async ({ page }) =
 
 test('zooming in loads routes and selectable POIs without manual action', async ({ page }) => {
   await noTiles(page);
-  await page.route('https://tile.waymarkedtrails.org/**', route => route.abort());
+  await page.route(/waymarkedtrails|openfreemap|mapterhorn/, route => route.abort());
   await page.route('**/api/search?*', route => route.fulfill({
     json: { results: [{ name: 'Teszthegy', type: 'peak', lat: 47.5, lon: 19, bounds: null }] },
   }));

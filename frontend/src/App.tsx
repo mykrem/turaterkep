@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import maplibregl, { Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import { PMTiles, Protocol, Source } from 'pmtiles';
 import InstallPrompt from './InstallPrompt';
-import { labelPaint, POI_PAINT, protomapsStyle, ROUTE_COLOR } from './mapStyles';
+import { labelPaint, openMapTilesStyle, POI_PAINT, protomapsStyle, ROUTE_COLOR, routeWidth } from './mapStyles';
 import { poiPopupContent } from './poi';
 import { ArrivalState, connectRouteSegments, reverseRouteGeometry, INITIAL_ARRIVAL_STATE, INITIAL_OFF_ROUTE_STATE, matchPositionToRoute, OffRouteState, RouteMatch, updateArrivalState, updateOffRouteState } from './navigation';
 import {
@@ -47,6 +47,7 @@ type DownloadState = { received: number; total: number; active: boolean };
 
 const AUTO_ROUTE_ZOOM = 10;
 const POI_ZOOM = 13;
+const OVERLAY_OPACITY: maplibregl.ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 5, 0.22, 9, 0.4, 14, 0.4];
 const POI_LAYERS = ['poi-dot', 'offline-poi'];
 const ROUTE_HIT_LAYERS = ['official-routes-hit', 'hiking-routes-hit'];
 const EMPTY_COLLECTION: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -145,50 +146,7 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-const onlineStyle: StyleSpecification = {
-  version: 8,
-  sources: {
-    osm: {
-      type: 'raster',
-      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-      tileSize: 256,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> közreműködők',
-    },
-  },
-  layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-};
-
-function offlineStyle(archiveUrl: string): StyleSpecification {
-  return {
-    version: 8,
-    sources: {
-      offline: {
-        type: 'vector',
-        url: `pmtiles://${archiveUrl}`,
-        attribution: '© OpenStreetMap közreműködők',
-      },
-    },
-    layers: [
-      { id: 'background', type: 'background', paint: { 'background-color': '#edf0e8' } },
-      { id: 'water', type: 'fill', source: 'offline', 'source-layer': 'water', filter: ['==', '$type', 'Polygon'], paint: { 'fill-color': '#a9cddd' } },
-      { id: 'landcover', type: 'fill', source: 'offline', 'source-layer': 'landcover', paint: { 'fill-color': '#dce8d1', 'fill-opacity': 0.8 } },
-      { id: 'landuse', type: 'fill', source: 'offline', 'source-layer': 'landuse', paint: { 'fill-color': '#e5e5d6', 'fill-opacity': 0.45 } },
-      { id: 'park', type: 'fill', source: 'offline', 'source-layer': 'park', paint: { 'fill-color': '#b9d7a8', 'fill-opacity': 0.75 } },
-      { id: 'waterway', type: 'line', source: 'offline', 'source-layer': 'waterway', paint: { 'line-color': '#80b9d0', 'line-width': 1.4 } },
-      { id: 'transportation-casing', type: 'line', source: 'offline', 'source-layer': 'transportation', paint: { 'line-color': '#c4bcae', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 14, 5] } },
-      { id: 'transportation', type: 'line', source: 'offline', 'source-layer': 'transportation', paint: { 'line-color': '#fffdf8', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.25, 14, 3] } },
-      { id: 'paths', type: 'line', source: 'offline', 'source-layer': 'transportation', minzoom: 11, filter: ['in', 'class', 'path', 'track'], paint: { 'line-color': '#9a7b55', 'line-width': 1.2, 'line-dasharray': [3, 2] } },
-      { id: 'building', type: 'fill', source: 'offline', 'source-layer': 'building', minzoom: 13, paint: { 'fill-color': '#d2cfc5', 'fill-outline-color': '#c1beb4' } },
-      { id: 'boundary', type: 'line', source: 'offline', 'source-layer': 'boundary', paint: { 'line-color': '#9d9a8f', 'line-dasharray': [2, 2], 'line-width': 1 } },
-      // No glyphs URL: MapLibre draws the text with local fonts, so labels work offline.
-      { id: 'road-label', type: 'symbol', source: 'offline', 'source-layer': 'transportation_name', minzoom: 13, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#6b6256', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
-      { id: 'water-label', type: 'symbol', source: 'offline', 'source-layer': 'water_name', layout: { 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#3c7391', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
-      { id: 'peak-label', type: 'symbol', source: 'offline', 'source-layer': 'mountain_peak', minzoom: 10, layout: { 'text-field': ['concat', '▲ ', ['coalesce', ['get', 'name'], ''], ['case', ['has', 'ele'], ['concat', ' ', ['to-string', ['get', 'ele']], ' m'], '']], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#6b4a2b', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
-      { id: 'offline-poi', type: 'circle', source: 'offline', 'source-layer': 'poi', minzoom: 13, paint: POI_PAINT },
-      { id: 'place-label', type: 'symbol', source: 'offline', 'source-layer': 'place', layout: { 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': ['match', ['get', 'class'], 'country', 16, 'city', 15, 'town', 13, 11], 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }, paint: { 'text-color': '#2b332d', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } },
-    ],
-  };
-}
+const onlineStyle: StyleSpecification = openMapTilesStyle('https://tiles.openfreemap.org/planet', true);
 
 /** Byte source over the installed package; needs no service worker or secure context. */
 class InstalledPackageSource implements Source {
@@ -551,6 +509,7 @@ export default function App() {
     };
     set('hiking-overlay', overlayVisibleRef.current);
     for (const layer of ['poi-dot', 'poi-label', 'offline-poi', 'offline-poi-label']) set(layer, poisVisibleRef.current);
+    set('routes-casing', routesVisibleRef.current || officialVisibleRef.current);
     for (const layer of ['hiking-routes-line', 'hiking-routes-hit']) set(layer, routesVisibleRef.current);
     for (const layer of ['official-routes-line', 'official-routes-hit']) set(layer, officialVisibleRef.current);
   }
@@ -585,42 +544,65 @@ export default function App() {
   }
 
   function addRouteLayers(map: MapLibreMap) {
+    // Keep every map label above the route lines.
+    const firstLabel = map.getLayer('road-label') ? 'road-label' : undefined;
+    const addLine = (layer: maplibregl.LayerSpecification) => map.addLayer(layer as maplibregl.AddLayerObject, firstLabel);
     if (!offlineCountryRef.current && !map.getSource('hiking-overlay')) {
       map.addSource('hiking-overlay', {
         type: 'raster', tiles: ['https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 18,
         attribution: 'Túrajelzések: <a href="https://hiking.waymarkedtrails.org">Waymarked Trails</a> (CC BY-SA)',
       });
-      map.addLayer({ id: 'hiking-overlay', type: 'raster', source: 'hiking-overlay' });
+      // A quiet hint of the trail network; the vector routes take over when zoomed in.
+      addLine({
+        id: 'hiking-overlay', type: 'raster', source: 'hiking-overlay',
+        paint: {
+          'raster-saturation': -0.25,
+          'raster-opacity': OVERLAY_OPACITY,
+        },
+      });
     }
     if (!map.getSource('hiking-routes')) {
       map.addSource('hiking-routes', { type: 'geojson', data: routeDataRef.current });
     }
+    if (!map.getLayer('routes-casing')) {
+      addLine({
+        id: 'routes-casing', type: 'line', source: 'hiking-routes', layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': routeWidth(1.8), 'line-opacity': 0.5 },
+      });
+    }
     if (!map.getLayer('hiking-routes-line')) {
-      map.addLayer({
+      addLine({
         id: 'hiking-routes-line', type: 'line', source: 'hiking-routes',
         filter: ['==', ['get', 'official'], false],
-        paint: { 'line-color': ROUTE_COLOR, 'line-width': 3, 'line-opacity': 0.9 },
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': ROUTE_COLOR, 'line-width': routeWidth(1), 'line-opacity': 0.7 },
       });
     }
     if (!map.getLayer('official-routes-line')) {
-      map.addLayer({
+      addLine({
         id: 'official-routes-line', type: 'line', source: 'hiking-routes',
         filter: ['==', ['get', 'official'], true],
-        paint: { 'line-color': '#e27b36', 'line-width': 4, 'line-opacity': 1 },
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#cf7f45', 'line-width': routeWidth(1.2), 'line-opacity': 0.85 },
       });
     }
     if (!map.getSource('selected-route')) {
       map.addSource('selected-route', { type: 'geojson', data: selectedRouteRef.current ?? { type: 'FeatureCollection', features: [] } });
     }
     if (!map.getLayer('selected-route-line')) {
-      map.addLayer({
+      addLine({
+        id: 'selected-route-casing', type: 'line', source: 'selected-route', layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 7, 'line-opacity': 0.9 },
+      });
+      addLine({
         id: 'selected-route-line', type: 'line', source: 'selected-route',
-        paint: { 'line-color': '#2878d0', 'line-width': 6, 'line-opacity': 1 },
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#3f7d20', 'line-width': 4, 'line-opacity': 1 },
       });
     }
     // Wide invisible lines make thin routes tappable on phones.
     for (const [id, official] of [['hiking-routes-hit', false], ['official-routes-hit', true]] as const) {
-      if (!map.getLayer(id)) map.addLayer({
+      if (!map.getLayer(id)) addLine({
         id, type: 'line', source: 'hiking-routes', filter: ['==', ['get', 'official'], official],
         paint: { 'line-width': 18, 'line-opacity': 0 },
       });
@@ -654,6 +636,15 @@ export default function App() {
       map.getContainer().querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show')?.classList.remove('maplibregl-compact-show');
       map.getContainer().querySelector('details.maplibregl-ctrl-attrib')?.removeAttribute('open');
     }, 5000));
+    // The loaded vector routes replace the overlay instead of doubling its lines.
+    let overlayReplaced: boolean | null = null;
+    map.on('style.load', () => { overlayReplaced = null; });
+    map.on('idle', () => {
+      const replaced = map.getZoom() >= AUTO_ROUTE_ZOOM && routesVisibleRef.current && routeDataRef.current.features.length > 0;
+      if (replaced === overlayReplaced || !map.getLayer('hiking-overlay')) return;
+      overlayReplaced = replaced;
+      map.setPaintProperty('hiking-overlay', 'raster-opacity', replaced ? 0 : OVERLAY_OPACITY);
+    });
     map.on('click', handleMapClick);
     map.on('mousemove', event => {
       const hit = featureAt(map, event.point, POI_LAYERS, 8) ?? featureAt(map, event.point, ROUTE_HIT_LAYERS, 2);
@@ -664,7 +655,7 @@ export default function App() {
       const message = event.error.message || '';
       // Raster basemap requests can fail intentionally while offline or in
       // GPS-recording tests. They must not overwrite application workflow status.
-      if (message.includes('tile.openstreetmap.org') || message.includes('tile.waymarkedtrails.org') || message.includes('AJAXError: Failed to fetch')) return;
+      if (message.includes('openfreemap.org') || message.includes('mapterhorn.com') || message.includes('tile.waymarkedtrails.org') || message.includes('AJAXError: Failed to fetch')) return;
       setStatus('Térképhiba: ' + message);
     });
     map.on('moveend', () => {
@@ -1071,7 +1062,7 @@ export default function App() {
       const metadata = await archive.getMetadata().catch(() => null) as { vector_layers?: { id: string }[] } | null;
       const isProtomaps = metadata?.vector_layers?.some(layer => layer.id === 'roads') ?? false;
       offlineCountryRef.current = code;
-      map.setStyle(isProtomaps ? protomapsStyle(archiveUrl) : offlineStyle(archiveUrl), { diff: false });
+      map.setStyle(isProtomaps ? protomapsStyle(archiveUrl) : openMapTilesStyle(`pmtiles://${archiveUrl}`, false), { diff: false });
       map.once('style.load', () => map.flyTo({ center: [header.centerLon, header.centerLat], zoom: Math.max(5, Math.min(9, header.maxZoom - 3)) }));
       setOfflineCountry(code);
       localStorage.setItem(OFFLINE_COUNTRY_KEY, code);
@@ -1328,13 +1319,18 @@ export default function App() {
 
   return <main className="app-shell">
     <header className="topbar">
-      <a className="brand" href="/" aria-label="Túratérkép főoldal"><span className="brand-mark">⌁</span><span>TÚRATÉRKÉP<small>EURÓPAI ÚTVONALTERVEZŐ</small></span></a>
-      <div className="header-actions">
-        <button className="icon-button" onClick={() => setPanel(panel === 'layers' ? null : 'layers')} aria-label="Rétegek">☷</button>
-        <button className="track-button" aria-label="Túra rögzítése" title="Túra rögzítése" onClick={() => { setPanel(panel === 'track' ? null : 'track'); void reloadSavedTracks(); }}>● <span>Túra rögzítése</span></button>
-        <button className="track-button" aria-label="Navigáció" title="Navigáció" onClick={() => setPanel(panel === 'navigation' ? null : 'navigation')}>➤ <span>Navigáció</span></button>
-        <button className="offline-button" aria-label="Offline térképek" title="Offline térképek" onClick={() => setPanel(panel === 'offline' ? null : 'offline')}>↓ <span>Offline térképek</span></button>
-      </div>
+      <a className="brand" href="/" aria-label="Túratérkép főoldal"><img src="/icons/icon.svg" alt="" width="34" height="34" /><span>Túratérkép</span></a>
+      <nav className="header-actions" aria-label="Főmenü">
+        {([
+          ['layers', 'Rétegek', 'Rétegek', 'M12 3 2 8.5 12 14l10-5.500L12 3ZM2 14l10 5.500L22 14'],
+          ['track', 'Túra rögzítése', 'Rögzítés', 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 6a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z'],
+          ['navigation', 'Navigáció', 'Navigáció', 'M3 11 21 3l-8 18-2-8-8-2Z'],
+          ['offline', 'Offline térképek', 'Offline', 'M12 3v12m-5-5 5 5 5-5M4 20h16'],
+        ] as const).map(([id, name, label, path]) => <button key={id} className={panel === id ? 'nav-button active' : 'nav-button'} aria-label={name} aria-pressed={panel === id} onClick={() => { setPanel(panel === id ? null : id); if (id === 'track') void reloadSavedTracks(); }}>
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
+          <span>{label}</span>
+        </button>)}
+      </nav>
     </header>
     <section className="map-wrap"><div ref={mapNode} className="map" />
       <form className="map-search" role="search" onSubmit={event => { event.preventDefault(); void runSearch(); }}>
@@ -1433,6 +1429,6 @@ export default function App() {
         </div>}
       </aside>}
     </section>
-    <footer className="statusbar"><span className="status-dot" />{status}<span className="status-right">{offlineCountry ? 'Helyi PMTiles' : 'OpenStreetMap adatok'}</span></footer>
+    <footer className="statusbar"><span className="status-dot" /><span className="status-text">{status}</span><span className="status-right">{offlineCountry ? 'Helyi PMTiles' : 'OpenStreetMap adatok'}</span></footer>
   </main>;
 }
