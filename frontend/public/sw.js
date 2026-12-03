@@ -1,5 +1,5 @@
-const CACHE = 'turaterkep-shell-v2';
-const SHELL = ['/', '/manifest.webmanifest', '/icons/icon.svg'];
+const CACHE = 'turaterkep-shell-v3';
+const SHELL = ['/manifest.webmanifest', '/icons/icon.svg'];
 const DB_NAME = 'turaterkep-offline';
 const DB_VERSION = 5;
 
@@ -87,9 +87,45 @@ async function offlinePackageResponse(request, code) {
   return new Response(body, { status, headers });
 }
 
-self.addEventListener('install', event => event.waitUntil(
-  caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting())
-));
+// Store index.html only together with every build asset it references, so the
+// cached shell is always startable offline; then drop assets of older builds.
+async function updateShell(response) {
+  const html = await response.clone().text();
+  const assets = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(match => match[1]))];
+  const cache = await caches.open(CACHE);
+  for (const asset of assets) {
+    if (!(await cache.match(asset))) await cache.add(asset);
+  }
+  await cache.put('/', response);
+  for (const request of await cache.keys()) {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith('/assets/') && !assets.includes(path)) await cache.delete(request);
+  }
+}
+
+async function navigationResponse(event) {
+  const network = fetch(event.request).then(response => {
+    if (response.ok && !response.redirected && new URL(event.request.url).pathname === '/') {
+      event.waitUntil(updateShell(response.clone()).catch(() => undefined));
+    }
+    return response;
+  });
+  event.waitUntil(network.catch(() => undefined));
+  const cached = await caches.match('/');
+  if (!cached) return network;
+  // Network first, so new releases arrive; weak mobile signal must not block start-up.
+  const timeout = new Promise(resolve => setTimeout(() => resolve(cached), 4000));
+  return Promise.race([network.then(response => response.status >= 500 ? cached : response, () => cached), timeout]);
+}
+
+self.addEventListener('install', event => event.waitUntil((async () => {
+  const cache = await caches.open(CACHE);
+  await cache.addAll(SHELL);
+  const response = await fetch('/', { cache: 'no-store' });
+  if (!response.ok) throw new Error('App shell is not available');
+  await updateShell(response);
+  await self.skipWaiting();
+})()));
 self.addEventListener('activate', event => event.waitUntil(
   caches.keys()
     .then(keys => Promise.all(keys.filter(key => key.startsWith('turaterkep-shell-') && key !== CACHE).map(key => caches.delete(key))))
@@ -106,12 +142,10 @@ self.addEventListener('fetch', event => {
     ));
     return;
   }
-
-  event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
-    if (response.ok && (url.pathname === '/' || url.pathname.startsWith('/assets/'))) {
-      const copy = response.clone();
-      caches.open(CACHE).then(cache => cache.put(event.request, copy));
-    }
-    return response;
-  })));
+  if (url.pathname.startsWith('/api/')) return;
+  if (event.request.mode === 'navigate' && url.pathname === '/') {
+    event.respondWith(navigationResponse(event));
+    return;
+  }
+  event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request)));
 });

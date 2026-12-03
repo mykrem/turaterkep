@@ -19,20 +19,18 @@ PACKAGE_DIR="${PACKAGE_DIR:-$ROOT_DIR/data/packages}"
 OVERPASS_URL="${OVERPASS_URL:-https://overpass-api.de/api/interpreter}"
 GRID_DEGREES="${GRID_DEGREES:-1}"
 mkdir -p "$PACKAGE_DIR"
-# Serialize builders and cleanup so maintenance cannot remove an in-progress publish.
 if ! command -v flock >/dev/null 2>&1; then
   echo "Hiba: a flock parancs szükséges (util-linux)." >&2
   exit 1
 fi
-exec 9>"$PACKAGE_DIR/.route-package.lock"
-flock -x 9
 BUILD_ID="$(date -u +%Y%m%dT%H%M%SZ)"
 PUBLISHED_DIR="$ISO2.routes.$BUILD_ID.d"
-TEMP_JSON="$(mktemp)"
-TEMP_DIR="$PACKAGE_DIR/.$ISO2.routes.building"
-FINAL_DIR="$PACKAGE_DIR/$ISO2.routes.d"
-TEMP_INDEX="$PACKAGE_DIR/$ISO2.routes.index.building.json"
-trap 'rm -f "$TEMP_JSON" "$TEMP_INDEX"; rm -rf "$TEMP_DIR"' EXIT
+STAGE_DIR="$(mktemp -d "$PACKAGE_DIR/.$ISO2.build.XXXXXX")"
+TEMP_JSON="$STAGE_DIR/overpass.json"
+TEMP_DIR="$STAGE_DIR/chunks"
+TEMP_INDEX="$STAGE_DIR/$ISO2.routes.index.json"
+REGISTRY_FILE="$ROOT_DIR/backend/app/data/official_routes.json"
+trap 'rm -rf "$STAGE_DIR"' EXIT
 
 QUERY="[out:json][timeout:180];area[\"ISO3166-1\"=\"$AREA_CODE\"][admin_level=2]->.country;relation[\"route\"=\"hiking\"](area.country);out geom;"
 echo "Túraútvonalak lekérése: $AREA_CODE"
@@ -40,20 +38,25 @@ curl --fail --location --retry 3 --retry-delay 5 --max-time 240 \
   --user-agent "TuraTerkep/0.4 (offline hiking route package builder)" \
   --data-urlencode "data=$QUERY" "$OVERPASS_URL" --output "$TEMP_JSON"
 
-python3 - "$TEMP_JSON" "$TEMP_DIR" "$TEMP_INDEX" "$GRID_DEGREES" "$PUBLISHED_DIR" <<'PY'
+python3 - "$TEMP_JSON" "$TEMP_DIR" "$TEMP_INDEX" "$GRID_DEGREES" "$PUBLISHED_DIR" "$REGISTRY_FILE" <<'PY'
 import hashlib
 import json
 import math
 import os
 import sys
 
-source, output_dir, index_path, grid_arg, published_dir = sys.argv[1:6]
+source, output_dir, index_path, grid_arg, published_dir, registry_path = sys.argv[1:7]
 grid = float(grid_arg)
 if not math.isfinite(grid) or grid <= 0 or grid > 10:
     raise SystemExit("GRID_DEGREES must be > 0 and <= 10")
 os.makedirs(output_dir, exist_ok=True)
 with open(source, encoding="utf-8") as handle:
     payload = json.load(handle)
+remark = payload.get("remark")
+if isinstance(remark, str) and "error" in remark.lower():
+    raise SystemExit(f"Hiányos Overpass-válasz, a régi csomag változatlan marad: {remark}")
+with open(registry_path, encoding="utf-8") as handle:
+    official = {str(item["relation_id"]): item for item in json.load(handle) if item.get("relation_id")}
 
 cells = {}
 route_count = 0
@@ -61,6 +64,7 @@ for relation in payload.get("elements", []):
     if relation.get("type") != "relation":
         continue
     tags = relation.get("tags", {})
+    meta = official.get(str(relation.get("id")))
     properties = {
         "relation_id": relation.get("id"),
         "name": tags.get("name", "Névtelen útvonal"),
@@ -69,9 +73,9 @@ for relation in payload.get("elements", []):
         "operator": tags.get("operator", ""),
         "osmc_symbol": tags.get("osmc:symbol", ""),
         "distance": tags.get("distance", ""),
-        "official": False,
-        "official_source": "",
-        "official_verified_at": "",
+        "official": bool(meta),
+        "official_source": meta.get("source", "") if meta else "",
+        "official_verified_at": meta.get("verified_at", "") if meta else "",
     }
     lines = []
     all_points = []
@@ -152,11 +156,21 @@ print(f"Útvonalrelációk: {route_count}; térbeli chunkok: {len(chunks)}")
 print(f"Index mérete: {os.path.getsize(index_path)} byte")
 PY
 
+# Lock only for publication: API readers wait on this lock, and downloading from
+# Overpass can take minutes.
+(cd "$STAGE_DIR" && sha256sum "$ISO2.routes.index.json" > "$ISO2.routes.index.json.sha256")
+exec 9>"$PACKAGE_DIR/.route-package.lock"
+flock -x 9
+if [[ -e "$PACKAGE_DIR/$PUBLISHED_DIR" ]]; then
+  echo "Hiba: $PUBLISHED_DIR már létezik; indítsd újra a készítést." >&2
+  exit 1
+fi
+
 # Publish immutable chunk directory first, then atomically replace the index.
 # Existing requests can continue reading the previous version directory.
 mv "$TEMP_DIR" "$PACKAGE_DIR/$PUBLISHED_DIR"
 mv -f "$TEMP_INDEX" "$PACKAGE_DIR/$ISO2.routes.index.json"
-(cd "$PACKAGE_DIR" && sha256sum "$ISO2.routes.index.json" > "$ISO2.routes.index.json.sha256")
+mv -f "$TEMP_INDEX.sha256" "$PACKAGE_DIR/$ISO2.routes.index.json.sha256"
 echo "Kész: $PACKAGE_DIR/$ISO2.routes.index.json"
 echo "Chunk könyvtár: $PACKAGE_DIR/$PUBLISHED_DIR"
 echo "Megjegyzés: a régi egybefüggő GeoJSON-csomag kompatibilitási tartalékként megmarad."

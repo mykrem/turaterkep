@@ -299,3 +299,69 @@ def test_overpass_retry_after_http_date_is_bounded():
 
     assert _retry_delay(format_datetime(future), 0) <= 10.0
     assert _retry_delay("not-a-date", 1) == 1.0
+
+
+def test_search_maps_bounds_and_caches(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    calls = []
+
+    async def fake_places(query):
+        calls.append(query)
+        return [{"display_name": "Kékestető", "type": "peak", "lat": "47.87", "lon": "20.01",
+                 "boundingbox": ["47.8", "47.9", "20.0", "20.1"]}]
+
+    monkeypatch.setattr(main, "_fetch_places", fake_places)
+    main._cache.clear()
+    client = TestClient(main.app)
+    first = client.get("/api/search", params={"q": " Kékes  tető "})
+    second = client.get("/api/search", params={"q": "kékes tető"})
+
+    assert first.status_code == 200
+    assert first.json()["results"][0]["bounds"] == [20.0, 47.8, 20.1, 47.9]
+    assert second.json() == first.json()
+    assert calls == ["Kékes tető"]
+    assert client.get("/api/search", params={"q": "  "}).status_code == 422
+    main._cache.clear()
+
+
+def test_search_reports_malformed_provider_response(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    async def fake_places(query):
+        return [{"display_name": "hiányos"}]
+
+    monkeypatch.setattr(main, "_fetch_places", fake_places)
+    main._cache.clear()
+    assert TestClient(main.app).get("/api/search", params={"q": "valami"}).status_code == 502
+
+
+def test_truncated_overpass_response_is_rejected_and_not_cached(monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+    from app import main
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, data):
+            return httpx.Response(
+                200,
+                json={"elements": [], "remark": "runtime error: Query timed out"},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    main._cache.clear()
+    response = TestClient(main.app).get("/api/routes?south=47&west=19&north=47.1&east=19.1")
+    assert response.status_code == 502
+    assert not main._cache

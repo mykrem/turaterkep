@@ -212,3 +212,8 @@ bash scripts/pre-release-check.sh
 ```
 
 The check validates the version/changelog match, required container/deployment files, Compose configuration, shell scripts and Python maintenance script. The GitHub release workflow runs the same check before tests and image publication. A successful CI run builds the multi-architecture images, but the first published release still requires creating the matching `v` tag (or dispatching the release workflow with that tag).
+
+
+## Place search
+
+The search box queries hiking routes already loaded on the map and, when the form is submitted, places through `GET /api/search`. The backend forwards explicit searches to a Nominatim-compatible geocoder (`GEOCODER_URL`), at most one request per 1.1 seconds, and caches results. There is deliberately no autocomplete, as the public Nominatim usage policy forbids it. Place search needs a network connection.

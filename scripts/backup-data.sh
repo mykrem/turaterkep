@@ -32,7 +32,8 @@ cleanup() {
 trap cleanup EXIT
 
 echo "Creating consistent archive from: $DATA_DIR"
-tar -C "$DATA_DIR" -czf "$TEMP_ARCHIVE" .
+# Staging directories of running builders are not published data.
+tar -C "$DATA_DIR" --exclude='./packages/.??.build.*' -czf "$TEMP_ARCHIVE" .
 gzip -t "$TEMP_ARCHIVE"
 CHECKSUM_HASH="$(sha256sum "$TEMP_ARCHIVE" | awk '{print $1}')"
 printf '%s  %s\n' "$CHECKSUM_HASH" "$(basename "$ARCHIVE")" > "$TEMP_CHECKSUM"

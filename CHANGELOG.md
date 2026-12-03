@@ -14,4 +14,12 @@ First installable-alpha preparation milestone.
 - Docker Compose deployment, environment template, Raspberry Pi setup helper and data backup helper.
 - Offline country-package validator for PMTiles v3, SHA-256 manifests, immutable route indexes and spatial chunks.
 - Validated SSH/rsync transfer of the active Hungary package to a Raspberry Pi.
+- Place search (Nominatim, through the backend) and search among loaded routes.
+- Offline map labels for places, peaks, water and roads, plus a distinct path/track style.
+- The last used offline map reopens on start; outdated packages are offered as updates; free storage is checked before download.
+- Track recording and navigation survive temporary GPS signal loss and keep the screen awake.
+- Service worker: new releases are picked up, and the app starts offline after the first visit.
+- Truncated Overpass responses are rejected instead of being cached or published.
+- Package builders hold the package lock only while publishing, so the API is not blocked during generation.
+- Offline route packages carry the curated official-route flags.
 - Raspberry Pi ARM64 deployment and real-device validation are still required before a stable release.

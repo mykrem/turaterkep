@@ -30,6 +30,10 @@ OVERPASS_MAX_CONCURRENT_REQUESTS = max(1, int(os.getenv("OVERPASS_MAX_CONCURRENT
 OVERPASS_MAX_RETRIES = min(2, max(0, int(os.getenv("OVERPASS_MAX_RETRIES", "1"))))
 OVERPASS_RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 _overpass_semaphore = asyncio.Semaphore(OVERPASS_MAX_CONCURRENT_REQUESTS)
+GEOCODER_URL = os.getenv("GEOCODER_URL", "https://nominatim.openstreetmap.org/search")
+GEOCODER_MIN_INTERVAL = 1.1
+_geocoder_lock = asyncio.Lock()
+_last_geocoder_request = float("-inf")
 MAX_BBOX_AREA = float(os.getenv("MAX_BBOX_AREA", "25"))
 _cache: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
 
@@ -112,7 +116,15 @@ async def _fetch_overpass(query: str, user_agent: str) -> dict[str, Any]:
                     await asyncio.sleep(_retry_delay(response.headers.get("Retry-After"), attempt))
                     continue
                 response.raise_for_status()
-                return response.json()
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise ValueError("Unexpected Overpass response")
+                # Overpass reports timeouts/out-of-memory with HTTP 200 and a
+                # remark; the elements are then silently truncated.
+                remark = payload.get("remark")
+                if isinstance(remark, str) and "error" in remark.lower():
+                    raise ValueError(f"Incomplete Overpass response: {remark}")
+                return payload
             except httpx.TransportError:
                 if attempt >= OVERPASS_MAX_RETRIES:
                     raise
@@ -206,7 +218,12 @@ async def full_route(relation_id: int) -> dict[str, Any]:
     """Fetch one complete hiking relation geometry, independent of the current viewport."""
     if relation_id <= 0:
         raise HTTPException(400, "Relation ID must be a positive integer")
-    query = f'[out:json][timeout:35];relation({relation_id});out geom;'
+    key = f"relation:{relation_id}"
+    now = time.monotonic()
+    cached = _get_cached_routes(key, now)
+    if cached is not None:
+        return cached
+    query = f'[out:json][timeout:35];relation({relation_id})["route"="hiking"];out geom;'
     try:
         payload = await _fetch_overpass(query, "TuraTerkep/0.5 (self-hosted hiking map)")
     except (httpx.HTTPError, ValueError) as exc:
@@ -214,6 +231,60 @@ async def full_route(relation_id: int) -> dict[str, Any]:
     result = route_geojson(payload)
     if not result["features"]:
         raise HTTPException(404, "Hiking relation or complete geometry not found")
+    _store_cached_routes(key, result, now)
+    return result
+
+
+async def _fetch_places(query: str) -> list[dict[str, Any]]:
+    """Query Nominatim, spacing requests as its usage policy requires."""
+    global _last_geocoder_request
+    async with _geocoder_lock:
+        wait = _last_geocoder_request + GEOCODER_MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_geocoder_request = time.monotonic()
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            headers={"User-Agent": "TuraTerkep/0.2 (self-hosted hiking map)"},
+        ) as client:
+            response = await client.get(
+                GEOCODER_URL,
+                params={"q": query, "format": "jsonv2", "limit": 8, "accept-language": "hu"},
+            )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, list):
+            raise ValueError("Unexpected geocoder response")
+        return payload
+
+
+@app.get("/api/search")
+async def search_places(q: str = Query(..., min_length=2, max_length=120)) -> dict[str, Any]:
+    """Explicit (non-autocomplete) place search."""
+    query = " ".join(q.split())
+    if len(query) < 2:
+        raise HTTPException(422, "Search text is too short")
+    key = f"search:{query.casefold()}"
+    now = time.monotonic()
+    cached = _get_cached_routes(key, now)
+    if cached is not None:
+        return cached
+    results: list[dict[str, Any]] = []
+    try:
+        for place in await _fetch_places(query):
+            # Nominatim order: south, north, west, east.
+            box = [float(value) for value in place.get("boundingbox") or []]
+            results.append({
+                "name": str(place.get("display_name", "")),
+                "type": str(place.get("type", "")),
+                "lat": float(place["lat"]),
+                "lon": float(place["lon"]),
+                "bounds": [box[2], box[0], box[3], box[1]] if len(box) == 4 else None,
+            })
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise HTTPException(502, "Place search provider unavailable") from exc
+    result = {"results": results}
+    _store_cached_routes(key, result, now)
     return result
 
 
@@ -569,7 +640,7 @@ def download_country_routes(
 
 
 @app.get("/api/offline/countries/{country_code}/download")
-async def download_country(country_code: str, request: Request) -> StreamingResponse:
+def download_country(country_code: str, request: Request) -> StreamingResponse:
     code = country_code.lower()
     if len(code) != 2 or not code.isalpha():
         raise HTTPException(400, "Country code must be a two-letter ISO code")
@@ -612,7 +683,9 @@ async def download_country(country_code: str, request: Request) -> StreamingResp
             end = min(end, size - 1)
             status_code = 206
 
-    async def stream_file():
+    # Plain function/generator: Starlette runs both in worker threads, so waiting
+    # for the package lock or a slow disk cannot stall the event loop.
+    def stream_file():
         try:
             handle.seek(start)
             remaining = end - start + 1

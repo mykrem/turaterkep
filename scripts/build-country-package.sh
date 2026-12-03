@@ -38,10 +38,6 @@ if ! command -v flock >/dev/null 2>&1; then
   exit 1
 fi
 
-# Serialize map publication with route-package generation and cleanup.
-exec 9>"$PACKAGE_DIR/.route-package.lock"
-flock -x 9
-
 STAGE_DIR="$(mktemp -d "$PACKAGE_DIR/.$ISO2.build.XXXXXX")"
 TEMP_FILE="$STAGE_DIR/$ISO2.pmtiles"
 TEMP_CHECKSUM="$STAGE_DIR/$ISO2.pmtiles.sha256"
@@ -53,15 +49,6 @@ HAD_FINAL=false
 HAD_CHECKSUM=false
 PUBLISH_STARTED=false
 PUBLISH_SUCCEEDED=false
-
-if [[ -e "$FINAL_FILE" ]]; then
-  cp -a "$FINAL_FILE" "$BACKUP_FILE"
-  HAD_FINAL=true
-fi
-if [[ -e "$CHECKSUM_FILE" ]]; then
-  cp -a "$CHECKSUM_FILE" "$BACKUP_CHECKSUM"
-  HAD_CHECKSUM=true
-fi
 
 finish() {
   local status=$?
@@ -113,6 +100,20 @@ fi
   sha256sum "$ISO2.pmtiles" > "$ISO2.pmtiles.sha256"
   sha256sum --check "$ISO2.pmtiles.sha256"
 )
+
+# Lock only for publication: API readers wait on this lock, and generating the
+# archive can take an hour.
+exec 9>"$PACKAGE_DIR/.route-package.lock"
+flock -x 9
+
+if [[ -e "$FINAL_FILE" ]]; then
+  cp -a "$FINAL_FILE" "$BACKUP_FILE"
+  HAD_FINAL=true
+fi
+if [[ -e "$CHECKSUM_FILE" ]]; then
+  cp -a "$CHECKSUM_FILE" "$BACKUP_CHECKSUM"
+  HAD_CHECKSUM=true
+fi
 
 # Each rename is atomic. If the second publication step fails, the EXIT trap
 # restores both previous files (or removes newly-created files on first install).

@@ -38,8 +38,10 @@ type RouteProperties = {
   official_verified_at: string;
 };
 type CountryPackage = { code: string; name: string; format: string; size_bytes: number; sha256: string | null; download_url: string; routes_size_bytes: number | null; routes_sha256: string | null; routes_version?: string | null; routes_download_url: string | null; routes_indexed?: boolean };
+type SearchPlace = { name: string; type: string; lat: number; lon: number; bounds: [number, number, number, number] | null };
 type DownloadState = { received: number; total: number; active: boolean };
 
+const OFFLINE_COUNTRY_KEY = 'turaterkep-offline-country';
 const countryNames = new Intl.DisplayNames(['hu'], { type: 'region' });
 const pmtilesProtocol = new Protocol();
 const formatBytes = (bytes: number) => bytes >= 1024 ** 3
@@ -166,8 +168,14 @@ function offlineStyle(archiveUrl: string): StyleSpecification {
       { id: 'waterway', type: 'line', source: 'offline', 'source-layer': 'waterway', paint: { 'line-color': '#80b9d0', 'line-width': 1.4 } },
       { id: 'transportation-casing', type: 'line', source: 'offline', 'source-layer': 'transportation', paint: { 'line-color': '#c4bcae', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.5, 14, 5] } },
       { id: 'transportation', type: 'line', source: 'offline', 'source-layer': 'transportation', paint: { 'line-color': '#fffdf8', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.25, 14, 3] } },
+      { id: 'paths', type: 'line', source: 'offline', 'source-layer': 'transportation', minzoom: 11, filter: ['in', 'class', 'path', 'track'], paint: { 'line-color': '#9a7b55', 'line-width': 1.2, 'line-dasharray': [3, 2] } },
       { id: 'building', type: 'fill', source: 'offline', 'source-layer': 'building', minzoom: 13, paint: { 'fill-color': '#d2cfc5', 'fill-outline-color': '#c1beb4' } },
       { id: 'boundary', type: 'line', source: 'offline', 'source-layer': 'boundary', paint: { 'line-color': '#9d9a8f', 'line-dasharray': [2, 2], 'line-width': 1 } },
+      // No glyphs URL: MapLibre draws the text with local fonts, so labels work offline.
+      { id: 'road-label', type: 'symbol', source: 'offline', 'source-layer': 'transportation_name', minzoom: 13, layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#6b6256', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
+      { id: 'water-label', type: 'symbol', source: 'offline', 'source-layer': 'water_name', layout: { 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#3c7391', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
+      { id: 'peak-label', type: 'symbol', source: 'offline', 'source-layer': 'mountain_peak', minzoom: 10, layout: { 'text-field': ['concat', '▲ ', ['coalesce', ['get', 'name'], ''], ['case', ['has', 'ele'], ['concat', ' ', ['to-string', ['get', 'ele']], ' m'], '']], 'text-font': ['sans-serif'], 'text-size': 11 }, paint: { 'text-color': '#6b4a2b', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 } },
+      { id: 'place-label', type: 'symbol', source: 'offline', 'source-layer': 'place', layout: { 'text-field': ['get', 'name'], 'text-font': ['sans-serif'], 'text-size': ['match', ['get', 'class'], 'country', 16, 'city', 15, 'town', 13, 11], 'symbol-sort-key': ['coalesce', ['get', 'rank'], 99] }, paint: { 'text-color': '#2b332d', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } },
     ],
   };
 }
@@ -217,6 +225,15 @@ export default function App() {
   const [navigationStartedAt, setNavigationStartedAt] = useState<number | null>(null);
   const [navigationArrivedAt, setNavigationArrivedAt] = useState<number | null>(null);
   const [followLocation, setFollowLocation] = useState(true);
+  const [searchText, setSearchText] = useState('');
+  const [searchPlaces, setSearchPlaces] = useState<SearchPlace[]>([]);
+  const [searchRoutes, setSearchRoutes] = useState<GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>[]>([]);
+  const [searchMessage, setSearchMessage] = useState('');
+  const searchRequestRef = useRef<AbortController | null>(null);
+  const routesVisibleRef = useRef(routesVisible);
+  const officialVisibleRef = useRef(officialVisible);
+  routesVisibleRef.current = routesVisible;
+  officialVisibleRef.current = officialVisible;
   followLocationRef.current = followLocation;
   selectedRouteRef.current = selectedRoute;
   offlineCountryRef.current = offlineCountry;
@@ -335,6 +352,11 @@ export default function App() {
         setStatus('A GPS-pont mentése nem sikerült: ' + (error instanceof Error ? error.message : 'ismeretlen hiba'));
       }
     }, async error => {
+      if (error.code !== error.PERMISSION_DENIED) {
+        // Temporary signal loss (forest, gorge): the watch keeps reporting later fixes.
+        setStatus('Nincs GPS-jel; a rögzítés automatikusan folytatódik, amint újra elérhető.');
+        return;
+      }
       stopGpsWatch();
       const tracks = await listTracks();
       const track = tracks.find(item => item.id === trackId);
@@ -344,9 +366,7 @@ export default function App() {
         setCurrentTrack(paused);
         await reloadSavedTracks();
       }
-      setStatus(error.code === error.PERMISSION_DENIED
-        ? 'A helymeghatározási engedélyt megtagadtad; a túra szünetel.'
-        : 'A GPS-jel megszakadt; a túra szünetel.');
+      setStatus('A helymeghatározási engedélyt megtagadtad; a túra szünetel.');
     }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
   }
 
@@ -433,6 +453,7 @@ export default function App() {
   }
 
   async function removeTrack(trackId: string) {
+    if (!window.confirm('Véglegesen törlöd ezt a túrát?')) return;
     if (currentTrack?.id === trackId && currentTrack.status === 'recording') stopGpsWatch();
     await deleteTrack(trackId);
     if (currentTrack?.id === trackId) {
@@ -494,8 +515,8 @@ export default function App() {
         paint: { 'line-color': '#2878d0', 'line-width': 6, 'line-opacity': 1 },
       });
     }
-    map.setLayoutProperty('hiking-routes-line', 'visibility', routesVisible ? 'visible' : 'none');
-    map.setLayoutProperty('official-routes-line', 'visibility', officialVisible ? 'visible' : 'none');
+    map.setLayoutProperty('hiking-routes-line', 'visibility', routesVisibleRef.current ? 'visible' : 'none');
+    map.setLayoutProperty('official-routes-line', 'visibility', officialVisibleRef.current ? 'visible' : 'none');
   }
 
   useEffect(() => {
@@ -546,7 +567,12 @@ export default function App() {
   async function selectRouteAtClick(event: maplibregl.MapMouseEvent & { features?: maplibregl.MapGeoJSONFeature[] }) {
     const clicked = event.features?.[0];
     if (!clicked) return;
-    const id = String(clicked.id ?? clicked.properties?.relation_id ?? '');
+    await selectRouteById(String(clicked.properties?.relation_id ?? clicked.id ?? ''));
+  }
+
+  async function selectRouteById(relationId: string) {
+    const listed = routeDataRef.current.features.find(feature => String(feature.properties?.relation_id ?? feature.id ?? '') === relationId);
+    const id = String(listed?.id ?? listed?.properties?.relation_id ?? '');
     const visibleRoute = routeDataRef.current.features.find(feature =>
       String(feature.id ?? feature.properties?.relation_id ?? '') === id,
     );
@@ -562,6 +588,11 @@ export default function App() {
     setPanel('navigation');
     setStatus('A teljes túraútvonal geometriájának betöltése…');
 
+    // A slow response for an earlier selection must not replace a newer one.
+    const isSelected = () => {
+      const current = selectedRouteRef.current;
+      return String(current?.properties?.relation_id ?? current?.id ?? '') === relationId;
+    };
     const cachedFullRoute = fullRouteDataRef.current.get(id);
     if (cachedFullRoute) {
       const connectedRoute = { ...cachedFullRoute, geometry: connectRouteSegments(cachedFullRoute.geometry) };
@@ -576,18 +607,20 @@ export default function App() {
     }
 
     try {
-      const response = await fetch('/api/routes/' + encodeURIComponent(id));
+      const response = await fetch('/api/routes/' + encodeURIComponent(relationId));
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const collection = await response.json() as GeoJSON.FeatureCollection<GeoJSON.Geometry, RouteProperties>;
       const fullRoute = collection.features.find(feature =>
-        String(feature.id ?? feature.properties?.relation_id ?? '') === id,
+        String(feature.properties?.relation_id ?? feature.id ?? '') === relationId,
       );
       if (!fullRoute?.geometry) throw new Error('A teljes útvonalgeometria hiányzik.');
       fullRouteDataRef.current.set(id, fullRoute);
+      if (!isSelected()) return;
       const connectedRoute = { ...fullRoute, geometry: connectRouteSegments(fullRoute.geometry) };
       setSelectedRoute(connectedRoute);
       setStatus('Teljes útvonal betöltve: ' + (fullRoute.properties?.name || 'Névtelen túraútvonal'));
     } catch {
+      if (!isSelected()) return;
       setStatus('A teljes útvonal nem tölthető be; a látható térképrészlet marad kijelölve.');
     }
   }
@@ -671,10 +704,12 @@ export default function App() {
         setStatus('Útvonalon vagy • ' + Math.round(match.remainingMeters) + ' m van hátra');
       }
     }, error => {
+      if (error.code !== error.PERMISSION_DENIED) {
+        setStatus('Nincs GPS-jel; a navigáció automatikusan folytatódik, amint újra elérhető.');
+        return;
+      }
       stopNavigation();
-      setStatus(error.code === error.PERMISSION_DENIED
-        ? 'A navigációhoz szükséges helymeghatározási engedély nem érhető el.'
-        : 'A navigáció GPS-kapcsolata megszakadt.');
+      setStatus('A navigációhoz szükséges helymeghatározási engedély nem érhető el.');
     }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 });
   }
 
@@ -734,11 +769,112 @@ export default function App() {
     return () => { active = false; };
   }, [panel]);
 
+  // Browsers suspend GPS when the screen locks, so keep it awake while in use.
+  const keepAwake = navigationActive || currentTrack?.status === 'recording';
+  useEffect(() => {
+    if (!keepAwake || !('wakeLock' in navigator)) return;
+    let active = true;
+    let lock: WakeLockSentinel | null = null;
+    const acquire = async () => {
+      if (document.visibilityState !== 'visible' || (lock && !lock.released)) return;
+      try {
+        const acquired = await navigator.wakeLock.request('screen');
+        if (active) lock = acquired;
+        else void acquired.release();
+      } catch {
+        // Best effort, e.g. refused in battery saver mode.
+      }
+    };
+    const onVisibility = () => void acquire();
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      void lock?.release();
+    };
+  }, [keepAwake]);
+
+  // Reopen the offline map used last, so the app starts usable without a network.
+  const offlineRestoredRef = useRef(false);
+  useEffect(() => {
+    if (!mapReady || offlineRestoredRef.current) return;
+    offlineRestoredRef.current = true;
+    const code = localStorage.getItem(OFFLINE_COUNTRY_KEY);
+    if (!code) return;
+    listOfflinePackages().then(local => {
+      if (local.some(item => item.code === code && item.completed)) void useOfflineMap(code);
+      else localStorage.removeItem(OFFLINE_COUNTRY_KEY);
+    }).catch(() => undefined);
+  }, [mapReady]);
+
+  function closeSearch() {
+    searchRequestRef.current?.abort();
+    searchRequestRef.current = null;
+    setSearchPlaces([]);
+    setSearchRoutes([]);
+    setSearchMessage('');
+  }
+
+  async function runSearch() {
+    const query = searchText.trim();
+    closeSearch();
+    if (query.length < 2) return;
+    const needle = query.toLocaleLowerCase('hu');
+    const routes = routeDataRef.current.features.filter(feature =>
+      `${feature.properties?.name ?? ''} ${feature.properties?.ref ?? ''}`.toLocaleLowerCase('hu').includes(needle),
+    ).slice(0, 5);
+    setSearchRoutes(routes);
+    setSearchMessage('Keresés…');
+    const controller = new AbortController();
+    searchRequestRef.current = controller;
+    try {
+      const response = await fetch('/api/search?' + new URLSearchParams({ q: query }), { signal: controller.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json() as { results: SearchPlace[] };
+      if (controller.signal.aborted) return;
+      setSearchPlaces(data.results);
+      setSearchMessage(data.results.length + routes.length === 0 ? 'Nincs találat.' : '');
+    } catch {
+      if (controller.signal.aborted) return;
+      setSearchMessage('A helykeresés most nem érhető el; csak a betöltött útvonalak között kerestem.');
+    }
+  }
+
+  function openPlace(place: SearchPlace) {
+    closeSearch();
+    if (place.bounds) mapRef.current?.fitBounds(place.bounds, { maxZoom: 14, padding: 40 });
+    else mapRef.current?.flyTo({ center: [place.lon, place.lat], zoom: 13 });
+  }
+
+  function openRoute(feature: GeoJSON.Feature<GeoJSON.Geometry, RouteProperties>) {
+    closeSearch();
+    const bounds = new maplibregl.LngLatBounds();
+    const geometry = feature.geometry;
+    const lines = geometry.type === 'MultiLineString' ? geometry.coordinates : geometry.type === 'LineString' ? [geometry.coordinates] : [];
+    for (const line of lines) for (const point of line) bounds.extend([point[0], point[1]]);
+    void selectRouteById(String(feature.properties?.relation_id ?? feature.id ?? ''));
+    if (!bounds.isEmpty()) mapRef.current?.fitBounds(bounds, { maxZoom: 14, padding: 40 });
+  }
+
   async function refreshInstalled() {
     setInstalled(await listOfflinePackages());
   }
 
   async function startDownload(item: CountryPackage) {
+    const previous = installed.find(local => local.code === item.code);
+    if (previous?.completed && !window.confirm('A frissítés a telepített térkép helyére kerül; a letöltés végéig ez az ország offline nem használható. Folytatod?')) return;
+    setPackageError('');
+    const estimate = await navigator.storage?.estimate?.().catch(() => undefined);
+    if (estimate?.quota !== undefined && estimate.usage !== undefined) {
+      const reusable = previous ? Math.min(previous.sizeBytes, previous.downloadedChunks.length * previous.chunkSize) : 0;
+      const free = estimate.quota - estimate.usage + reusable;
+      if (free < item.size_bytes) {
+        setPackageError(`Nincs elég tárhely: ${formatBytes(item.size_bytes)} szükséges, ${formatBytes(Math.max(0, free))} szabad.`);
+        return;
+      }
+    }
+    if (previous?.completed && offlineCountry === item.code) restoreOnlineMap();
     const controller = new AbortController();
     downloadControllers.current[item.code] = controller;
     setDownloads(current => ({ ...current, [item.code]: { received: current[item.code]?.received ?? 0, total: item.size_bytes, active: true } }));
@@ -768,6 +904,7 @@ export default function App() {
   }
 
   async function removePackage(code: string) {
+    if (!window.confirm('Törlöd ezt az offline térképet?')) return;
     await deleteOfflinePackage(code);
     await refreshInstalled();
     if (offlineCountry === code) restoreOnlineMap();
@@ -788,6 +925,7 @@ export default function App() {
       map.once('style.load', () => map.flyTo({ center: [header.centerLon, header.centerLat], zoom: Math.max(5, Math.min(9, header.maxZoom - 3)) }));
       offlineCountryRef.current = code;
       setOfflineCountry(code);
+      localStorage.setItem(OFFLINE_COUNTRY_KEY, code);
       setPanel(null);
       setStatus(`Offline térkép: ${countryNames.of(code.toUpperCase()) ?? code.toUpperCase()} • ${routeMessage}`);
     } catch (error) {
@@ -802,6 +940,7 @@ export default function App() {
     cancelRouteLoad();
     routeDataRef.current = { type: 'FeatureCollection', features: [] };
     offlineCountryRef.current = null;
+    localStorage.removeItem(OFFLINE_COUNTRY_KEY);
     setOfflineCountry(null);
     map.setStyle(onlineStyle);
     if (routeLoadEnabledRef.current) {
@@ -1049,7 +1188,15 @@ export default function App() {
       </div>
     </header>
     <section className="map-wrap"><div ref={mapNode} className="map" />
-      <div className="map-search"><span>⌕</span><input aria-label="Hely keresése" placeholder="Hely, hegy vagy útvonal keresése" /></div>
+      <form className="map-search" role="search" onSubmit={event => { event.preventDefault(); void runSearch(); }}>
+        <button type="submit" aria-label="Keresés">⌕</button>
+        <input aria-label="Hely keresése" placeholder="Hely, hegy vagy útvonal keresése" maxLength={120} value={searchText} onChange={event => { setSearchText(event.target.value); closeSearch(); }} onKeyDown={event => { if (event.key === 'Escape') closeSearch(); }} />
+        {(searchMessage || searchPlaces.length > 0 || searchRoutes.length > 0) && <div className="search-results">
+          {searchRoutes.map(feature => <button type="button" key={'route-' + (feature.properties?.relation_id ?? feature.id)} onClick={() => openRoute(feature)}><b>{feature.properties?.name}</b><small>Túraútvonal{feature.properties?.ref ? ' · ' + feature.properties.ref : ''}</small></button>)}
+          {searchPlaces.map((place, index) => <button type="button" key={index} onClick={() => openPlace(place)}><b>{place.name.split(',')[0]}</b><small>{place.name}</small></button>)}
+          {searchMessage && <p role="status">{searchMessage}</p>}
+        </div>}
+      </form>
       <button className="locate" title="Saját pozíció" aria-label="Saját pozíció" onClick={() => navigator.geolocation?.getCurrentPosition(p => { livePositionRef.current = { longitude: p.coords.longitude, latitude: p.coords.latitude, timestamp: p.timestamp, altitude: p.coords.altitude, accuracy: p.coords.accuracy }; refreshTrackMap(); mapRef.current?.flyTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 14 }); }, () => setStatus('A helymeghatározás nem engedélyezett.'))}>◎</button>
       {offlineCountry && <button className="online-map-button" onClick={restoreOnlineMap}>Vissza az online térképhez</button>}
       {panel && <aside className="side-panel"><div className="panel-heading"><strong>{panel === 'layers' ? 'Térképrétegek' : panel === 'track' ? 'Túra rögzítése' : panel === 'navigation' ? 'Útvonal-navigáció' : 'Offline térképek'}</strong><button onClick={() => setPanel(null)}>×</button></div>
@@ -1115,9 +1262,10 @@ export default function App() {
           {packagesLoading && <p>Csomaglista betöltése…</p>}
           {packageError && <p className="error-text">{packageError}</p>}
           {!packagesLoading && packages.length === 0 && <p>Jelenleg nincs közzétett országcsomag a szerveren.</p>}
-          {packages.filter(item => !installed.some(local => local.code === item.code && local.completed)).map(item => {
+          {packages.filter(item => !installed.some(local => local.code === item.code && local.completed && (!item.sha256 || local.sha256 === item.sha256.toLowerCase()))).map(item => {
             const progress = downloads[item.code];
-            const local = installed.find(entry => entry.code === item.code);
+            const local = installed.find(entry => entry.code === item.code && entry.sha256 === item.sha256?.toLowerCase());
+            const isUpdate = installed.some(entry => entry.code === item.code && entry.completed);
             const percent = progress?.total ? Math.floor(progress.received / progress.total * 100) : local ? Math.floor(local.downloadedChunks.length / local.totalChunks * 100) : 0;
             return <div className="package-row" key={item.code}>
               <span><b>{countryNames.of(item.code.toUpperCase()) ?? item.name}</b><small>{item.code.toUpperCase()} · {formatBytes(item.size_bytes)} · PMTiles · {item.sha256 ? 'SHA-256 ellenőrzéssel' : 'Hiányzó SHA-256'}</small>
@@ -1126,7 +1274,7 @@ export default function App() {
               </span>
               {progress?.active
                 ? <button className="download-link" onClick={() => downloadControllers.current[item.code]?.abort()}>Megállítás</button>
-                : <button className="download-link" disabled={!item.sha256} title={!item.sha256 ? 'A szerveren nincs SHA-256 ellenőrzőösszeg ehhez a csomaghoz.' : undefined} onClick={() => startDownload(item)}>{!item.sha256 ? 'Nem ellenőrzött' : percent > 0 ? 'Folytatás' : 'Letöltés'}</button>}
+                : <button className="download-link" disabled={!item.sha256} title={!item.sha256 ? 'A szerveren nincs SHA-256 ellenőrzőösszeg ehhez a csomaghoz.' : undefined} onClick={() => void startDownload(item)}>{!item.sha256 ? 'Nem ellenőrzött' : isUpdate ? 'Frissítés' : percent > 0 ? 'Folytatás' : 'Letöltés'}</button>}
             </div>;
           })}
           <p className="note">A letöltések 4 MB-os blokkokban, IndexedDB-be kerülnek. A telepítés előtt a teljes fájl SHA-256 ellenőrzése megtörténik; ellenőrzőösszeg nélküli csomag nem tölthető le. Megszakítás után a már letöltött részek megmaradnak. Az offline megjelenítés PMTiles-en keresztül, helyi Range-kérésekkel történik. A térképcsomagoknak OpenMapTiles-kompatibilis vektorcsempe-sémát kell használniuk.</p>

@@ -12,3 +12,7 @@ frontend/playwright/.cache/
 
 # Local deployment backups
 backups/
+
+# Generated caches
+__pycache__/
+*.tsbuildinfo
