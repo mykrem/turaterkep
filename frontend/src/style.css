@@ -14,3 +14,8 @@
 
 .install-banner{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);z-index:3;width:min(440px,calc(100% - 24px));display:flex;align-items:center;gap:12px;padding:10px 12px;background:#fff;border-radius:12px;box-shadow:0 5px 25px #15251c40;font-size:13px}.install-banner span{flex:1}.install-banner img{border-radius:9px}.install-banner .text-button{font-size:20px}@media(max-width:600px){.install-banner{bottom:92px}}.poi-popup b,.poi-popup small,.poi-popup span,.poi-popup a{display:block;margin-bottom:4px;overflow-wrap:anywhere}.poi-popup b{font-size:14px;padding-right:14px}.poi-popup small{color:#68756b}
 .online-map-button{bottom:64px;left:10px}.locate{bottom:64px}@media(max-width:600px){.install-banner{bottom:120px}}
+
+/* iOS derives the colour behind the system status bar from the page background. */
+html,body{background:#17251e;overflow:hidden;overscroll-behavior:none}.app-shell{position:fixed;inset:0;height:auto}.topbar{box-sizing:content-box;padding-top:env(safe-area-inset-top);padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}.statusbar{box-sizing:content-box;padding-bottom:env(safe-area-inset-bottom);padding-left:max(13px,env(safe-area-inset-left));padding-right:max(13px,env(safe-area-inset-right))}.map-search input{font-size:16px}
+@media(max-width:600px){.topbar{padding-left:max(13px,env(safe-area-inset-left));padding-right:max(13px,env(safe-area-inset-right))}}
+@media(display-mode:standalone){.app-shell{bottom:auto;height:100vh}}
